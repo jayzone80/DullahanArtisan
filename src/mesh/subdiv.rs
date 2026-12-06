@@ -199,7 +199,9 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         }
     }
 
-    // 2. Reconstruct coplanar same-material convex quads from triangle pairs (consecutive pairs first)
+    // 2. Reconstruct same-material convex quads from triangle pairs (consecutive `add_quad` pairs first).
+    // Uses a relaxed normal-agreement threshold (> 0.75, ~41 deg) so slightly warped/bilinear quads on curved
+    // `skin`, `sweep`, `lof`, and `lat` meshes reconstruct cleanly into true 4-vertex quads instead of triangles!
     let mut used = vec![false; itris.len()];
     let mut faces: Vec<PolyFace> = Vec::with_capacity(itris.len());
     let mut i = 0usize;
@@ -207,9 +209,10 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         if !used[i]
             && !used[i + 1]
             && itris[i].meta.key() == itris[i + 1].meta.key()
-            && itris[i].n.dot(itris[i + 1].n) > 0.999
+            && itris[i].n.dot(itris[i + 1].n) > 0.75
         {
-            if let Some(q) = try_merge_tri_pair(itris[i].v, itris[i + 1].v, &verts, itris[i].n) {
+            let n_avg = (itris[i].n + itris[i + 1].n).normalized();
+            if let Some(q) = try_merge_tri_pair(itris[i].v, itris[i + 1].v, &verts, n_avg) {
                 used[i] = true;
                 used[i + 1] = true;
                 faces.push(PolyFace { verts: q, meta: itris[i].meta });
@@ -220,7 +223,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         i += 1;
     }
 
-    // Pair remaining coplanar adjacent triangles via half-edge map
+    // Pair remaining adjacent same-material triangles via half-edge map
     let mut he_map: HashMap<(usize, usize), usize> = HashMap::new();
     for (ti, t) in itris.iter().enumerate() {
         if used[ti] {
@@ -242,9 +245,10 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                 if ni != ti
                     && !used[ni]
                     && itris[ti].meta.key() == itris[ni].meta.key()
-                    && itris[ti].n.dot(itris[ni].n) > 0.999
+                    && itris[ti].n.dot(itris[ni].n) > 0.75
                 {
-                    if let Some(q) = try_merge_tri_pair(itris[ti].v, itris[ni].v, &verts, itris[ti].n) {
+                    let n_avg = (itris[ti].n + itris[ni].n).normalized();
+                    if let Some(q) = try_merge_tri_pair(itris[ti].v, itris[ni].v, &verts, n_avg) {
                         used[ti] = true;
                         used[ni] = true;
                         faces.push(PolyFace { verts: q, meta: itris[ti].meta });

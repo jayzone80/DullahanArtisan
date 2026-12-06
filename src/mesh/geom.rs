@@ -552,47 +552,112 @@ impl Mesh {
         }
     }
 
+    /// Snap vertices within `eps` of each mirrored symmetry plane (`x=0`, `y=0`, `z=0`) to exact `0.0`,
+    /// and remove hidden internal faces lying entirely on a symmetry plane when geometry spans both sides.
+    /// Ensures mirrored half-meshes become watertight manifold surfaces across symmetry planes before
+    /// Catmull-Clark subdivision or smooth normal calculation.
+    pub fn weld_symmetry_plane(&mut self, mirror_axes: &[char], eps: f32) {
+        if mirror_axes.is_empty() || self.tris.is_empty() {
+            return;
+        }
+        for &ax in mirror_axes {
+            let ai = axis_to_idx(ax);
+            let mut has_pos = false;
+            let mut has_neg = false;
+            for t in &mut self.tris {
+                for p in [&mut t.a, &mut t.b, &mut t.c] {
+                    let v = get_comp(*p, ai);
+                    if v.abs() <= eps {
+                        set_comp(p, ai, 0.0);
+                    } else if v > eps {
+                        has_pos = true;
+                    } else {
+                        has_neg = true;
+                    }
+                }
+            }
+            for pv in &mut self.pinned_verts {
+                if get_comp(*pv, ai).abs() <= eps {
+                    set_comp(pv, ai, 0.0);
+                }
+            }
+            self.tris.retain(|t| {
+                let cr = (t.b - t.a).cross(t.c - t.a);
+                if cr.len_sq() < 1e-12 {
+                    return false;
+                }
+                if has_pos && has_neg {
+                    let on_plane = get_comp(t.a, ai).abs() <= eps
+                        && get_comp(t.b, ai).abs() <= eps
+                        && get_comp(t.c, ai).abs() <= eps;
+                    if on_plane {
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+    }
+
     /// Apply crease-angle-aware, area-weighted smooth vertex normals across shared positions within this local shape.
-    /// Preserves sharp seams across different palette cells/UVs and across creases sharper than ~75.5 deg (`cos < 0.25`),
-    /// which keeps flat cylinder caps crisp and mathematically prevents inverted vertex normals on beveled frustums.
+    /// Uses 3x3x3 spatial-hash epsilon welding (`eps = 1e-4`) so coincident vertices across symmetry seams or
+    /// subdivided rings never split across rounding boundaries, while preserving sharp seams across different
+    /// palette cells/UVs and creases sharper than ~75.5 deg (`cos < 0.25`).
     pub fn compute_smooth_normals(&mut self) {
         const COS_CREASE: f32 = 0.25; // ~75.5 deg: smooths seg>=5 cyls & 45 deg bevels, keeps 90+ deg caps/creases crisp
-        let quant = |p: Vec3, t: &Triangle| -> (i32, i32, i32, i32, i32) {
-            let (k0, k1) = match t.tex_id {
+        const EPS: f32 = 1e-4;
+        const EPS_SQ: f32 = EPS * EPS;
+
+        let mat_key = |t: &Triangle| -> (i32, i32) {
+            match t.tex_id {
                 Some(id) => (-(id as i32) - 1, -1),
                 None => ((t.uv.x * 10000.0).round() as i32, (t.uv.y * 10000.0).round() as i32),
-            };
+            }
+        };
+        let cell_of = |p: Vec3| -> (i32, i32, i32) {
             (
-                (p.x * 10000.0).round() as i32,
-                (p.y * 10000.0).round() as i32,
-                (p.z * 10000.0).round() as i32,
-                k0,
-                k1,
+                (p.x / EPS).floor() as i32,
+                (p.y / EPS).floor() as i32,
+                (p.z / EPS).floor() as i32,
             )
         };
-        let mut buckets: HashMap<(i32, i32, i32, i32, i32), Vec<(Vec3, Vec3)>> = HashMap::new();
+
+        // Spatial-hash buckets keyed by (cell_x, cell_y, cell_z, mat_k0, mat_k1)
+        let mut buckets: HashMap<(i32, i32, i32, i32, i32), Vec<(Vec3, Vec3, Vec3)>> = HashMap::new();
         for t in &self.tris {
             let weighted = (t.b - t.a).cross(t.c - t.a); // magnitude = 2 * area
             let fn_u = weighted.normalized();
             if fn_u.len_sq() < 0.5 {
                 continue;
             }
+            let (k0, k1) = mat_key(t);
             for p in [t.a, t.b, t.c] {
-                buckets.entry(quant(p, t)).or_default().push((weighted, fn_u));
+                let (cx, cy, cz) = cell_of(p);
+                buckets
+                    .entry((cx, cy, cz, k0, k1))
+                    .or_default()
+                    .push((p, weighted, fn_u));
             }
         }
         for t in &mut self.tris {
             let fn_u = (t.b - t.a).cross(t.c - t.a).normalized();
             let face_n = if fn_u.len_sq() > 0.5 { fn_u } else { t.face_normal };
             t.face_normal = face_n;
+            let (k0, k1) = mat_key(t);
 
-            let smooth_at = |p: Vec3, t_ref: &Triangle| -> Vec3 {
-                let k = quant(p, t_ref);
+            let smooth_at = |p: Vec3| -> Vec3 {
+                let (cx, cy, cz) = cell_of(p);
                 let mut sum = Vec3::ZERO;
-                if let Some(entries) = buckets.get(&k) {
-                    for &(w, n_other) in entries {
-                        if n_other.dot(face_n) >= COS_CREASE {
-                            sum = sum + w;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(entries) = buckets.get(&(cx + dx, cy + dy, cz + dz, k0, k1)) {
+                                for &(op, w, n_other) in entries {
+                                    if (op - p).len_sq() <= EPS_SQ && n_other.dot(face_n) >= COS_CREASE {
+                                        sum = sum + w;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -604,10 +669,10 @@ impl Mesh {
                 }
             };
 
-            let t_copy = *t;
-            t.na = smooth_at(t.a, &t_copy);
-            t.nb = smooth_at(t.b, &t_copy);
-            t.nc = smooth_at(t.c, &t_copy);
+            let (pa, pb, pc) = (t.a, t.b, t.c);
+            t.na = smooth_at(pa);
+            t.nb = smooth_at(pb);
+            t.nc = smooth_at(pc);
         }
     }
 

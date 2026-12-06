@@ -1386,3 +1386,151 @@ end
     let (glb, _) = export_glb(&pinned.mesh, &pal, "skin_pin", None).unwrap();
     assert!(validate_glb_bytes(&glb).unwrap().is_ok());
 }
+
+#[test]
+fn mirrored_subdiv_and_smooth_welds_centerline_with_zero_nx() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+
+    // 1. Mirrored subdivided skin with material crease across X=0
+    let src_subdiv = r#"
+skin @shell steel_mid 0,0,0 m=x subdiv=2 crease=mat sm=1
+  ring z=-2.0 0:0.15,0.70:0.20,0.78:0.55,0.55:0.78,0:0.84
+  ring z=-0.8 0:0.12,0.82:0.18,0.88:0.62,0.62:1.10,0:1.18
+  ring z= 0.6 0:0.12,0.82:0.18,0.86:0.60,0.60:1.08,0:1.16
+  ring z= 2.0 0:0.18,0.64:0.22,0.68:0.50,0.48:0.68,0:0.72
+  band s=1..2 2..4 glass_tint
+end
+"#;
+    let parsed = compile_model(src_subdiv, "mirror_subdiv", &pal).unwrap();
+    let mut center_verts = 0usize;
+    for t in &parsed.mesh.tris {
+        // Ensure zero hidden internal faces lying on X=0
+        let all_on_x0 = t.a.x.abs() < 1e-4 && t.b.x.abs() < 1e-4 && t.c.x.abs() < 1e-4;
+        assert!(!all_on_x0, "found internal face lying on X=0 symmetry plane");
+
+        for (p, n) in [(t.a, t.na), (t.b, t.nb), (t.c, t.nc)] {
+            // Check vertices along the smooth top/bottom centerline (away from flat front/back caps)
+            if p.x.abs() < 1e-4 && p.z.abs() < 1.8 {
+                center_verts += 1;
+                assert!(
+                    n.x.abs() < 1e-3,
+                    "centerline vertex at ({:.3},{:.3},{:.3}) has split normal nx={:.4} (expected ~0.0)",
+                    p.x, p.y, p.z, n.x
+                );
+            }
+        }
+    }
+    assert!(center_verts > 20, "expected >20 centerline vertices checked, got {center_verts}");
+
+    // 2. Mirrored smooth skin WITHOUT subdiv must also weld X=0 normals to nx == 0.0
+    let src_sm = r#"
+skin @smooth_shell steel_mid 0,0,0 m=x sm=1
+  ring z=-1.0 0:0.0,0.7:0.2,0.6:0.8,0:1.0
+  ring z= 0.0 0:0.0,0.8:0.2,0.7:0.9,0:1.1
+  ring z= 1.0 0:0.0,0.7:0.2,0.6:0.8,0:1.0
+end
+"#;
+    let parsed_sm = compile_model(src_sm, "mirror_sm", &pal).unwrap();
+    let mut sm_center = 0usize;
+    for t in &parsed_sm.mesh.tris {
+        for (p, n) in [(t.a, t.na), (t.b, t.nb), (t.c, t.nc)] {
+            if p.x.abs() < 1e-4 && p.z.abs() < 0.8 && t.face_normal.z.abs() < 0.5 {
+                sm_center += 1;
+                assert!(
+                    n.x.abs() < 1e-3,
+                    "sm=1 centerline vertex at ({:.3},{:.3},{:.3}) has split normal nx={:.4}",
+                    p.x, p.y, p.z, n.x
+                );
+            }
+        }
+    }
+    assert!(sm_center > 0);
+
+    // 3. Mirrored half-box touching X=0 must strip internal X=0 faces before subdiv
+    let src_box = "box @half steel_mid 0.5,0.5,0 1,1,1 m=x subdiv=2 sm=1\n";
+    let parsed_box = compile_model(src_box, "mirror_box", &pal).unwrap();
+    for t in &parsed_box.mesh.tris {
+        let all_on_x0 = t.a.x.abs() < 1e-4 && t.b.x.abs() < 1e-4 && t.c.x.abs() < 1e-4;
+        assert!(!all_on_x0, "mirrored half-box retained internal face on X=0");
+        for (p, n) in [(t.a, t.na), (t.b, t.nb), (t.c, t.nc)] {
+            if p.x.abs() < 1e-4 {
+                assert!(n.x.abs() < 1e-3, "mirrored box centerline normal nx={:.4}", n.x);
+            }
+        }
+    }
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "mirror_subdiv", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}
+
+#[test]
+fn catmull_clark_smooth_crease_curves_along_rails_and_smooths_interior_normals() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    // 4-station arched skin with a curved paint/glass roof rail across rings 0..3.
+    // Along the rail (y = 0.5 -> 1.0 -> 1.0 -> 0.5, tapering x = 0.8 -> 0.65 -> 0.65 -> 0.8),
+    // the intermediate corners turn ~27 deg (interior angle ~153 deg -> dot < -0.5),
+    // so the smooth crease rule must pull them smoothly below y=1.0 into a curved arch!
+    let src = r#"
+skin @arch steel_mid 0,0,0 m=x cap=0 subdiv=2 crease=mat sm=1
+  ring z=-1.5 0:0.0,0.85:0.0,0.80:0.50,0:0.55
+  ring z=-0.5 0:0.0,0.85:0.0,0.65:1.00,0:1.08
+  ring z= 0.5 0:0.0,0.85:0.0,0.65:1.00,0:1.08
+  ring z= 1.5 0:0.0,0.85:0.0,0.80:0.50,0:0.55
+  band 2..3 glass_tint
+end
+"#;
+    let parsed = compile_model(src, "smooth_rail", &pal).unwrap();
+
+    // Find highest glass_tint vertex along the outer rail (x > 0.4, near z = ±0.5)
+    let mut max_rail_y = 0.0f32;
+    for t in &parsed.mesh.tris {
+        if !t.is_translucent {
+            continue;
+        }
+        for p in [t.a, t.b, t.c] {
+            if p.x > 0.55 && p.z.abs() < 0.7 {
+                max_rail_y = max_rail_y.max(p.y);
+            }
+        }
+    }
+    // If the rail were linear/pinned at y=1.0, max_rail_y would be 1.000.
+    // With the smooth crease rule (p_prev + 6*p + p_next)/8 applied twice, it curves smoothly to ~0.92..0.96!
+    assert!(
+        max_rail_y > 0.85 && max_rail_y < 0.985,
+        "expected smoothly curved crease rail y in (0.85, 0.985), got {max_rail_y:.4}"
+    );
+
+    // Verify interior same-material vertices share smooth normals across adjacent subdivided quads
+    let mut pos_normals: std::collections::HashMap<(i32, i32, i32), Vec<dullahan_artisan::common::math::Vec3>> =
+        std::collections::HashMap::new();
+    for t in &parsed.mesh.tris {
+        if !t.is_translucent {
+            continue;
+        }
+        for (p, n) in [(t.a, t.na), (t.b, t.nb), (t.c, t.nc)] {
+            let key = (
+                (p.x * 1000.0).round() as i32,
+                (p.y * 1000.0).round() as i32,
+                (p.z * 1000.0).round() as i32,
+            );
+            pos_normals.entry(key).or_default().push(n);
+        }
+    }
+    let mut shared_checked = 0usize;
+    for ns in pos_normals.values() {
+        if ns.len() >= 2 {
+            shared_checked += 1;
+            let n0 = ns[0];
+            for &nk in &ns[1..] {
+                assert!(
+                    n0.dot(nk) > 0.999,
+                    "interior subdivided glass vertex split normals (dot={:.4})",
+                    n0.dot(nk)
+                );
+            }
+        }
+    }
+    assert!(shared_checked > 20, "expected >20 shared interior glass vertices, got {shared_checked}");
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "smooth_rail", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}

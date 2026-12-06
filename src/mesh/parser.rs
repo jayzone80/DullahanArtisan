@@ -1533,23 +1533,13 @@ impl<'a> EvalCtx<'a> {
                 let mat_str = grp_mat.as_deref().or(inherited_mat).unwrap_or("cell:0,0");
                 let hull_mat = self.resolve_mat_name(mat_str, overrides, lineno)?;
                 let bev = self.opt_f32(&flags, "bev", 0.0, lineno)?;
-                let mut child_mesh =
+                let child_mesh =
                     self.eval_hull_block(&body, hull_mat, bev, overrides, depth + 1, lineno)?;
-                if flags.smooth && flags.weighted_normals.is_none() {
-                    child_mesh.compute_smooth_normals();
-                }
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(
-                    &child_mesh,
-                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
-                );
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
-                }
-                emit_instanced(
+                finalize_and_emit(
                     &mut out,
-                    &child_mesh,
+                    child_mesh,
                     pos,
+                    Anchor::Origin,
                     &flags,
                     tag.as_deref(),
                     self.bones,
@@ -1573,22 +1563,12 @@ impl<'a> EvalCtx<'a> {
                 for (fk, mv) in &flags.face_colors {
                     fc.map.insert(fk.clone(), self.resolve_mat_name(mv, overrides, lineno)?);
                 }
-                let mut child_mesh = self.eval_skin_block(&body, base_mat, &fc, &flags, overrides, lineno)?;
-                if flags.smooth && flags.weighted_normals.is_none() {
-                    child_mesh.compute_smooth_normals();
-                }
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(
-                    &child_mesh,
-                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
-                );
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
-                }
-                emit_instanced(
+                let child_mesh = self.eval_skin_block(&body, base_mat, &fc, &flags, overrides, lineno)?;
+                finalize_and_emit(
                     &mut out,
-                    &child_mesh,
+                    child_mesh,
                     pos,
+                    Anchor::Origin,
                     &flags,
                     tag.as_deref(),
                     self.bones,
@@ -1609,17 +1589,19 @@ impl<'a> EvalCtx<'a> {
                 let weld = self
                     .opt_f32(&flags, "weld", 1e-4, lineno)?
                     .clamp(1e-6, 1e-2);
-                let mut child_mesh =
+                let child_mesh =
                     self.eval_csg_block(&body, child_mat, overrides, depth + 1, simplify, weld)?;
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(
-                    &child_mesh,
-                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
-                );
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
-                }
-                emit_instanced(&mut out, &child_mesh, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+                finalize_and_emit(
+                    &mut out,
+                    child_mesh,
+                    pos,
+                    Anchor::Origin,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1627,7 +1609,7 @@ impl<'a> EvalCtx<'a> {
 
             if op == "sdf" || op == "meta" {
                 let (body, next_i) = collect_block(lines, i + 1, lineno, &op)?;
-                let (tag, pos, grp_mat, flags) =
+                let (tag, pos, grp_mat, mut flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let child_mat = grp_mat.as_deref().or(inherited_mat);
                 let res = flags
@@ -1643,16 +1625,21 @@ impl<'a> EvalCtx<'a> {
                     .iter()
                     .any(|t| matches!(t.to_ascii_lowercase().as_str(), "sm=0" | "sm=false" | "smooth=0"));
                 let smooth = !explicit_flat;
-                let mut child_mesh = self.eval_sdf_block(&body, child_mat, overrides, res, smooth)?;
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(
-                    &child_mesh,
-                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
-                );
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
+                let child_mesh = self.eval_sdf_block(&body, child_mat, overrides, res, smooth)?;
+                if smooth && !flags.mirror.is_empty() {
+                    flags.smooth = true;
                 }
-                emit_instanced(&mut out, &child_mesh, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+                finalize_and_emit(
+                    &mut out,
+                    child_mesh,
+                    pos,
+                    Anchor::Origin,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1663,13 +1650,18 @@ impl<'a> EvalCtx<'a> {
                 let (tag, pos, grp_mat, flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let child_mat = grp_mat.as_deref().or(inherited_mat);
-                let mut child_mesh = self.eval_lines(&body, child_mat, overrides, depth + 1)?;
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(&child_mesh, flags.anchor.as_ref().unwrap_or(&Anchor::Origin));
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
-                }
-                emit_instanced(&mut out, &child_mesh, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+                let child_mesh = self.eval_lines(&body, child_mat, overrides, depth + 1)?;
+                finalize_and_emit(
+                    &mut out,
+                    child_mesh,
+                    pos,
+                    Anchor::Origin,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
                 i = next_i;
                 continue;
             }
@@ -1721,13 +1713,18 @@ impl<'a> EvalCtx<'a> {
                 };
                 let eval_res = self.eval_lines(body_ref, inherited_mat, &merged_ov, depth + 1);
                 self.env = saved_env;
-                let mut child_mesh = eval_res?;
-                apply_deformers(&mut child_mesh, &flags);
-                let anchor_shift = compute_anchor_shift(&child_mesh, flags.anchor.as_ref().unwrap_or(&Anchor::Origin));
-                if anchor_shift.len_sq() > 1e-10 {
-                    child_mesh.translate(anchor_shift);
-                }
-                emit_instanced(&mut out, &child_mesh, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+                let child_mesh = eval_res?;
+                finalize_and_emit(
+                    &mut out,
+                    child_mesh,
+                    pos,
+                    Anchor::Origin,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
                 i += 1;
                 continue;
             }
@@ -3209,19 +3206,17 @@ impl<'a> EvalCtx<'a> {
             }
         }
 
-        if flags.smooth && flags.weighted_normals.is_none() {
-            local.compute_smooth_normals();
-        }
-        apply_deformers(&mut local, &flags);
-
-        // Apply anchor in local primitive space BEFORE rotation/scale/translation
-        let anchor = flags.anchor.as_ref().unwrap_or(&default_anchor);
-        let shift = compute_anchor_shift(&local, anchor);
-        if shift.len_sq() > 1e-10 {
-            local.translate(shift);
-        }
-
-        emit_instanced(out, &local, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+        finalize_and_emit(
+            out,
+            local,
+            pos,
+            default_anchor,
+            &flags,
+            tag.as_deref(),
+            self.bones,
+            self.bone_map,
+            lineno,
+        )?;
         Ok(())
     }
 
@@ -3716,11 +3711,8 @@ fn emit_mirrored_sockets(
     }
 }
 
-fn apply_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
+fn apply_spatial_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
     let smooth_any = flags.smooth || flags.weighted_normals.is_some();
-    if flags.subdiv > 0 {
-        apply_catmull_clark(mesh, flags.subdiv, flags.crease, smooth_any);
-    }
     if let Some(ref tp) = flags.taper {
         mesh.apply_taper(tp.scale_end, tp.along, smooth_any);
     }
@@ -3733,9 +3725,90 @@ fn apply_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
     if let Some(ref bd) = flags.bend {
         mesh.apply_bend(bd.deg, bd.along, bd.toward, smooth_any);
     }
+}
+
+fn apply_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
+    let smooth_any = flags.smooth || flags.weighted_normals.is_some();
+    if flags.subdiv > 0 {
+        apply_catmull_clark(mesh, flags.subdiv, flags.crease, smooth_any);
+    }
+    apply_spatial_deformers(mesh, flags);
     if let Some(power) = flags.weighted_normals {
         mesh.compute_weighted_normals(power);
     }
+}
+
+/// Apply deformers, symmetry-plane mirror welding, subdivision, smooth/weighted normals, anchoring,
+/// and instancing in the geometrically exact order.
+/// When `m=x|y|z|xz` is combined with `subdiv=` or `sm=1`/`wn=1`, mirrors are expanded and symmetry-plane
+/// vertices (`|coord| <= 1e-4`) are welded *before* Catmull-Clark subdivision and smooth normal calculation
+/// so the centerline becomes a true manifold interior edge with zero ridge or split normals!
+#[allow(clippy::too_many_arguments)]
+fn finalize_and_emit(
+    out: &mut Mesh,
+    mut local: Mesh,
+    pos: Vec3,
+    default_anchor: Anchor,
+    flags: &CommonFlags,
+    tag: Option<&str>,
+    bones: &[Bone],
+    bone_map: &HashMap<String, u16>,
+    lineno: usize,
+) -> Result<(), String> {
+    let pre_mirror = !flags.mirror.is_empty()
+        && (flags.subdiv > 0 || flags.smooth || flags.weighted_normals.is_some())
+        && flags.repeat.is_none()
+        && flags.radial.is_none()
+        && flags.curve_repeat.is_none();
+
+    if pre_mirror {
+        let is_identity_trs = pos.len_sq() < 1e-10
+            && flags.rot.len_sq() < 1e-10
+            && (flags.scale - Vec3::ONE).len_sq() < 1e-10;
+        if !is_identity_trs {
+            apply_spatial_deformers(&mut local, flags);
+        }
+        let anchor = flags.anchor.as_ref().unwrap_or(&default_anchor);
+        let shift = compute_anchor_shift(&local, anchor);
+        if shift.len_sq() > 1e-10 {
+            local.translate(shift);
+        }
+
+        // Expand mirrors (with L/R bone swapping & mirrored socket renaming) into one unified mesh
+        let mut unified = Mesh::new();
+        emit_instanced(&mut unified, &local, pos, flags, None, bones, bone_map, lineno)?;
+        // Weld coincident vertices along symmetry planes and drop hidden internal mirror-plane faces
+        unified.weld_symmetry_plane(&flags.mirror, 1e-4);
+
+        let smooth_any = flags.smooth || flags.weighted_normals.is_some();
+        if flags.subdiv > 0 {
+            apply_catmull_clark(&mut unified, flags.subdiv, flags.crease, smooth_any);
+        }
+        if is_identity_trs {
+            apply_spatial_deformers(&mut unified, flags);
+        }
+        if let Some(power) = flags.weighted_normals {
+            unified.compute_weighted_normals(power);
+        } else if flags.smooth && flags.subdiv == 0 {
+            unified.compute_smooth_normals();
+        }
+
+        out.append_transformed(&unified, Mat4::IDENTITY, tag);
+        return Ok(());
+    }
+
+    if flags.smooth && flags.weighted_normals.is_none() && flags.subdiv == 0 {
+        local.compute_smooth_normals();
+    }
+    apply_deformers(&mut local, flags);
+
+    let anchor = flags.anchor.as_ref().unwrap_or(&default_anchor);
+    let shift = compute_anchor_shift(&local, anchor);
+    if shift.len_sq() > 1e-10 {
+        local.translate(shift);
+    }
+
+    emit_instanced(out, &local, pos, flags, tag, bones, bone_map, lineno)
 }
 
 fn compute_anchor_shift(mesh: &Mesh, anchor: &Anchor) -> Vec3 {
