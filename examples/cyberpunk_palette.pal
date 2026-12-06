@@ -1,0 +1,44 @@
+# Cyberpunk Street Diorama — Dedicated HDR PBR Palette (.pal)
+# Deep wet-asphalt & megastructure neutrals + high-contrast HDR neon emissives & holo glass
+grid 8x4@16 bg=#141826
+
+# Row 0: Road, Concrete & Structural Neutrals
+# name           hex         rough  metal  emissive       ao
+asphalt_wet      #232836     .26    .06    -              1.0
+asphalt_dry      #2d3242     .78    0      -              1.0
+puddle_gloss     #1b2438     .08    .15    -              1.0
+road_stripe      #d8c27a     .62    0      -              1.0
+concrete_dark    #393f50     .86    0      -              1.0
+concrete_mid     #555d72     .82    0      -              1.0
+concrete_light   #768098     .76    0      -              1.0
+plinth_trim      #191d28     .65    .20    -              1.0
+
+# Row 1: Architecture Cladding, Metals & Industrial Accents
+wall_navy        #26314a     .66    .12    -              1.0
+wall_slate       #384664     .58    .18    -              1.0
+wall_teal        #244958     .52    .22    -              1.0
+panel_crimson    #8c2640     .46    .15    -              1.0
+gunmetal_dark    #202632     .38    .88    -              1.0
+steel_brushed    #6f7b92     .30    .94    -              1.0
+copper_pipe      #a6633c     .36    .88    -              1.0
+chrome_bright    #b8c6dc     .16    .98    -              1.0
+
+# Row 2: Props, Cyber-Bike Metallic Paint, Foliage & Warm Interior
+ceramic_white    #d8e2f0     .32    .15    -              1.0
+crimson_gloss    #b22448     .24    .38    -              1.0
+gold_anodized    #c88e38     .24    .92    -              1.0
+shop_wood        #6e432c     .76    0      -              1.0
+shop_counter     #9b6342     .68    0      -              1.0
+foliage_teal     #226b5c     .74    0      -              1.0
+foliage_bright   #3aa884     .68    0      -              1.0
+cable_rubber     #171a22     .84    0      -              1.0
+
+# Row 3: HDR Emissive Neons & Translucent Holograms / Glass
+neon_cyan        #aefbff     .18    0      #00f0ff*4.5    1.0
+neon_magenta     #ff9ed4     .18    0      #ff1e8a*4.8    1.0
+neon_amber       #ffe49e     .22    0      #ff9e18*3.6    1.0
+neon_lime        #b4ffce     .18    0      #22ff78*3.4    1.0
+neon_red         #ff9e94     .18    0      #ff2820*4.2    1.0
+warm_interior    #ffdfa4     .40    0      #ffae42*1.8    1.0
+glass_holo       #2ae8ff58   .08    .06    #00d8ff*2.0    1.0
+glass_shop       #ffd48866   .10    .08    #ffaa44*0.8    1.0

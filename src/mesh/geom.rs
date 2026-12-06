@@ -797,6 +797,80 @@ impl Mesh {
         }
     }
 
+    /// Shear vertices along `toward` proportionally to height along `along`:
+    /// `p[toward] += amount * (p[along] - min_along)`.
+    pub fn apply_shear(&mut self, amount: f32, along: char, toward: char, smooth: bool) {
+        if amount.abs() < 1e-6 || self.tris.is_empty() {
+            return;
+        }
+        let bb = self.compute_bounds();
+        let a_idx = axis_to_idx(along);
+        let t_idx = if toward == along {
+            (a_idx + 1) % 3
+        } else {
+            axis_to_idx(toward)
+        };
+        let min_a = get_comp(bb.min, a_idx);
+        let deform = |mut p: Vec3| -> Vec3 {
+            let d = amount * (get_comp(p, a_idx) - min_a);
+            let cur = get_comp(p, t_idx);
+            set_comp(&mut p, t_idx, cur + d);
+            p
+        };
+        for t in &mut self.tris {
+            t.a = deform(t.a);
+            t.b = deform(t.b);
+            t.c = deform(t.c);
+        }
+        self.recompute_flat_normals();
+        if smooth {
+            self.compute_smooth_normals();
+        }
+    }
+
+    /// Taper perpendicular cross-section axes smoothly from `1.0` at `min(along)` to `(s0, s1)` at `max(along)`.
+    pub fn apply_taper(&mut self, scale_end: Vec2, along: char, smooth: bool) {
+        if ((scale_end.x - 1.0).abs() < 1e-5 && (scale_end.y - 1.0).abs() < 1e-5)
+            || self.tris.is_empty()
+        {
+            return;
+        }
+        let bb = self.compute_bounds();
+        let a_idx = axis_to_idx(along);
+        let (p0_idx, p1_idx) = match a_idx {
+            0 => (1usize, 2usize),
+            1 => (0usize, 2usize),
+            _ => (0usize, 1usize),
+        };
+        let min_a = get_comp(bb.min, a_idx);
+        let max_a = get_comp(bb.max, a_idx);
+        let span = max_a - min_a;
+        if span.abs() < 1e-6 {
+            return;
+        }
+        let c0 = 0.5 * (get_comp(bb.min, p0_idx) + get_comp(bb.max, p0_idx));
+        let c1 = 0.5 * (get_comp(bb.min, p1_idx) + get_comp(bb.max, p1_idx));
+        let deform = |mut p: Vec3| -> Vec3 {
+            let u = ((get_comp(p, a_idx) - min_a) / span).clamp(0.0, 1.0);
+            let sx = 1.0 + (scale_end.x - 1.0) * u;
+            let sy = 1.0 + (scale_end.y - 1.0) * u;
+            let v0 = c0 + (get_comp(p, p0_idx) - c0) * sx;
+            let v1 = c1 + (get_comp(p, p1_idx) - c1) * sy;
+            set_comp(&mut p, p0_idx, v0);
+            set_comp(&mut p, p1_idx, v1);
+            p
+        };
+        for t in &mut self.tris {
+            t.a = deform(t.a);
+            t.b = deform(t.b);
+            t.c = deform(t.c);
+        }
+        self.recompute_flat_normals();
+        if smooth {
+            self.compute_smooth_normals();
+        }
+    }
+
     /// Append a transformed copy of `src`, automatically flipping winding on negative-determinant mirrors.
     pub fn append_transformed(&mut self, src: &Mesh, mat: Mat4, tag: Option<&str>) {
         let flip = mat.det3() < 0.0;

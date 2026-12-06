@@ -6,16 +6,22 @@ use crate::common::math::{Aabb, Mat4, Vec2, Vec3};
 use crate::common::png::decode_png;
 use crate::mesh::anim::{AnimAction, AnimEvent, AnimKeyframe, InterpMode};
 use crate::mesh::csg::{apply_csg, simplify_coplanar_mesh, CsgOp};
+use crate::mesh::curves::{
+    eval_curve_2d, eval_curve_3d, eval_stations_3d, sample_curve_frames_arc_length, CurveMode,
+    CurveStation,
+};
 use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, Socket, TexMaterial};
+use crate::mesh::hull::build_convex_hull;
 use crate::mesh::morph::{build_morph_target, MorphKeyframe, MorphOp};
 use crate::mesh::palette::{Palette, ResolvedMat};
 use crate::mesh::primitives::{
     build_box, build_capsule, build_cylinder, build_icosphere, build_lathe, build_loft,
-    build_noisy_plane, build_prism, build_pyramid, build_ribbon, build_torus, build_tube,
-    build_wedge, FaceMats, LoftSection,
+    build_noisy_plane, build_prism_with_holes, build_pyramid, build_ribbon, build_skin,
+    build_sweep, build_torus, build_tube, build_wedge, FaceMats, LoftSection, PrismHole, SkinBand,
 };
 use crate::mesh::sdf::{build_sdf_mesh, SdfOp, SdfPrim, SdfShape};
 use crate::mesh::skel::{mirror_bone_name, Bone, IkKeyframe};
+use crate::mesh::subdiv::{apply_catmull_clark, CreaseSpec};
 use crate::tex::bake::bake_texture;
 use crate::tex::parser::load_tex_file;
 
@@ -81,6 +87,27 @@ struct TwistSpec {
 }
 
 #[derive(Debug, Clone)]
+struct ShearSpec {
+    amount: f32,
+    along: char,
+    toward: char,
+}
+
+#[derive(Debug, Clone)]
+struct TaperSpec {
+    scale_end: Vec2,
+    along: char,
+}
+
+#[derive(Debug, Clone)]
+struct CurveRepeatSpec {
+    count: usize,
+    pts: Vec<Vec3>,
+    pins: Vec<bool>,
+    align: bool,
+}
+
+#[derive(Debug, Clone)]
 struct CommonFlags {
     rot: Vec3,
     scale: Vec3,
@@ -88,11 +115,16 @@ struct CommonFlags {
     mirror: Vec<char>,
     smooth: bool,
     weighted_normals: Option<f32>,
+    subdiv: u32,
+    crease: CreaseSpec,
     bone: Option<String>,
     bend: Option<BendSpec>,
     twist: Option<TwistSpec>,
+    shear: Option<ShearSpec>,
+    taper: Option<TaperSpec>,
     repeat: Option<RepeatSpec>,
     radial: Option<RadialSpec>,
+    curve_repeat: Option<CurveRepeatSpec>,
     face_colors: Vec<(String, String)>,
     color_overrides: HashMap<String, String>,
     extras: HashMap<String, String>,
@@ -107,11 +139,16 @@ impl Default for CommonFlags {
             mirror: Vec::new(),
             smooth: false,
             weighted_normals: None,
+            subdiv: 0,
+            crease: CreaseSpec::default(),
             bone: None,
             bend: None,
             twist: None,
+            shear: None,
+            taper: None,
             repeat: None,
             radial: None,
+            curve_repeat: None,
             face_colors: Vec::new(),
             color_overrides: HashMap::new(),
             extras: HashMap::new(),
@@ -255,7 +292,12 @@ fn load_mdl_kit_recursive(
                 .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
             defs.insert(def_name, body);
             i = next_i;
-        } else if matches!(op.as_str(), "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape" | "csg" | "sdf" | "meta") {
+        } else if matches!(
+            op.as_str(),
+            "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape"
+                | "csg" | "sdf" | "meta" | "skin" | "hull"
+        ) || is_pri_block_start(&raw_lines, i)
+        {
             // Skip any top-level preview blocks inside a kit file
             let (_body, next_i) = collect_block(&raw_lines, i + 1, raw_lines[i].lineno, &op)
                 .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
@@ -281,6 +323,7 @@ pub fn compile_model_with_dir(
     let mut pal_rel = None;
     let mut tex_decls: Vec<RawLine> = Vec::new();
     let mut band_decls: Vec<RawLine> = Vec::new();
+    let mut scan_skin_depth: usize = 0;
 
     for (idx, line) in text.lines().enumerate() {
         let lineno = idx + 1;
@@ -292,6 +335,11 @@ pub fn compile_model_with_dir(
         if tokens.is_empty() {
             continue;
         }
+        if tokens[0].eq_ignore_ascii_case("skin") {
+            scan_skin_depth += 1;
+        } else if tokens[0].eq_ignore_ascii_case("end") && scan_skin_depth > 0 {
+            scan_skin_depth -= 1;
+        }
         if tokens[0].eq_ignore_ascii_case("pal") {
             if let Some(p) = tokens.get(1) {
                 pal_rel = Some(p.clone());
@@ -302,7 +350,9 @@ pub fn compile_model_with_dir(
             tex_decls.push(RawLine { lineno, tokens });
             continue;
         }
-        if tokens[0].eq_ignore_ascii_case("band") || tokens[0].eq_ignore_ascii_case("trim") {
+        if scan_skin_depth == 0
+            && (tokens[0].eq_ignore_ascii_case("band") || tokens[0].eq_ignore_ascii_case("trim"))
+        {
             band_decls.push(RawLine { lineno, tokens });
             continue;
         }
@@ -1384,6 +1434,80 @@ impl<'a> EvalCtx<'a> {
                 continue;
             }
 
+            if op == "hull" {
+                let (body, next_i) = collect_block(lines, i + 1, lineno, "hull")?;
+                let (tag, pos, grp_mat, flags) =
+                    self.parse_grp_header(&line.tokens[1..], lineno)?;
+                let mat_str = grp_mat.as_deref().or(inherited_mat).unwrap_or("cell:0,0");
+                let hull_mat = self.resolve_mat_name(mat_str, overrides, lineno)?;
+                let bev = self.opt_f32(&flags, "bev", 0.0, lineno)?;
+                let mut child_mesh =
+                    self.eval_hull_block(&body, hull_mat, bev, overrides, depth + 1, lineno)?;
+                if flags.smooth && flags.weighted_normals.is_none() {
+                    child_mesh.compute_smooth_normals();
+                }
+                apply_deformers(&mut child_mesh, &flags);
+                let anchor_shift = compute_anchor_shift(
+                    &child_mesh,
+                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
+                );
+                if anchor_shift.len_sq() > 1e-10 {
+                    child_mesh.translate(anchor_shift);
+                }
+                emit_instanced(
+                    &mut out,
+                    &child_mesh,
+                    pos,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
+                self.part_count += 1;
+                i = next_i;
+                continue;
+            }
+
+            if op == "skin" {
+                let (body, next_i) = collect_block(lines, i + 1, lineno, "skin")?;
+                let (tag, pos, grp_mat, flags) =
+                    self.parse_grp_header(&line.tokens[1..], lineno)?;
+                let mat_str = grp_mat.as_deref().or(inherited_mat).ok_or_else(|| {
+                    format!("line {lineno}: 'skin' requires a material swatch name")
+                })?;
+                let base_mat = self.resolve_mat_name(mat_str, overrides, lineno)?;
+                let mut fc = FaceMats::default();
+                for (fk, mv) in &flags.face_colors {
+                    fc.map.insert(fk.clone(), self.resolve_mat_name(mv, overrides, lineno)?);
+                }
+                let mut child_mesh = self.eval_skin_block(&body, base_mat, &fc, &flags, overrides, lineno)?;
+                if flags.smooth && flags.weighted_normals.is_none() {
+                    child_mesh.compute_smooth_normals();
+                }
+                apply_deformers(&mut child_mesh, &flags);
+                let anchor_shift = compute_anchor_shift(
+                    &child_mesh,
+                    flags.anchor.as_ref().unwrap_or(&Anchor::Origin),
+                );
+                if anchor_shift.len_sq() > 1e-10 {
+                    child_mesh.translate(anchor_shift);
+                }
+                emit_instanced(
+                    &mut out,
+                    &child_mesh,
+                    pos,
+                    &flags,
+                    tag.as_deref(),
+                    self.bones,
+                    self.bone_map,
+                    lineno,
+                )?;
+                self.part_count += 1;
+                i = next_i;
+                continue;
+            }
+
             if op == "csg" {
                 let (body, next_i) = collect_block(lines, i + 1, lineno, "csg")?;
                 let (tag, pos, grp_mat, flags) =
@@ -1479,12 +1603,406 @@ impl<'a> EvalCtx<'a> {
                 continue;
             }
 
+            if is_pri_block_start(lines, i) {
+                let (body, next_i) = collect_block(lines, i + 1, lineno, "pri")?;
+                let mut holes: Vec<PrismHole> = Vec::new();
+                for hl in &body {
+                    let hop = hl.tokens[0].to_ascii_lowercase();
+                    if hop.starts_with('$') {
+                        parse_var_line(&hl.tokens, &mut self.env, hl.lineno)?;
+                        continue;
+                    }
+                    if hop != "hole" {
+                        return Err(format!(
+                            "line {}: unknown statement '{}' inside pri block (use hole)",
+                            hl.lineno, hl.tokens[0]
+                        ));
+                    }
+                    let mut hpos = Vec::new();
+                    let mut hflag_toks = Vec::new();
+                    for tok in &hl.tokens[1..] {
+                        if is_flag_token(tok) {
+                            hflag_toks.push(tok.clone());
+                        } else {
+                            hpos.push(tok.clone());
+                        }
+                    }
+                    let hflags = parse_flags(&hflag_toks, &self.env, hl.lineno)?;
+                    let (h_mat, pts_tok) = match hpos.as_slice() {
+                        [p] => (None, p.as_str()),
+                        [m_tok, p] => (
+                            Some(self.resolve_mat_name(m_tok, overrides, hl.lineno)?),
+                            p.as_str(),
+                        ),
+                        _ => {
+                            return Err(format!(
+                                "line {}: hole requires [mat] <x0:y0,x1:y1,...> [curve=...] [sub=...]",
+                                hl.lineno
+                            ));
+                        }
+                    };
+                    let (raw_hpts, hpins) = self.parse_vec2_pairs_pinned(pts_tok, hl.lineno)?;
+                    let hcurve = self.opt_curve(&hflags, hl.lineno)?;
+                    let hsub = self.opt_u32(&hflags, "sub", 4, hl.lineno)? as usize;
+                    let hpts = eval_curve_2d(&raw_hpts, &hpins, hcurve, hsub, true);
+                    holes.push(PrismHole { pts: hpts, mat: h_mat });
+                }
+                self.eval_primitive_with_holes(
+                    &mut out,
+                    &op,
+                    &line.tokens[1..],
+                    inherited_mat,
+                    overrides,
+                    &holes,
+                    lineno,
+                )?;
+                self.part_count += 1;
+                i = next_i;
+                continue;
+            }
+
             // Primitive statement
             self.eval_primitive(&mut out, &op, &line.tokens[1..], inherited_mat, overrides, lineno)?;
             self.part_count += 1;
             i += 1;
         }
         Ok(out)
+    }
+
+    fn eval_hull_block(
+        &mut self,
+        lines: &[RawLine],
+        hull_mat: ResolvedMat,
+        bevel: f32,
+        overrides: &HashMap<String, String>,
+        depth: usize,
+        _lineno: usize,
+    ) -> Result<Mesh, String> {
+        let mut pts: Vec<Vec3> = Vec::new();
+        let mut sub_lines: Vec<RawLine> = Vec::new();
+        let mut i = 0usize;
+        while i < lines.len() {
+            let line = &lines[i];
+            let lno = line.lineno;
+            let op0 = line.tokens[0].to_ascii_lowercase();
+            if op0.starts_with('$') {
+                parse_var_line(&line.tokens, &mut self.env, lno)?;
+                i += 1;
+                continue;
+            }
+            if op0 == "pt" || op0 == "point" {
+                if line.tokens.len() < 2 {
+                    return Err(format!("line {lno}: pt requires <x,y,z> [m=x|y|z|xz]"));
+                }
+                let p = self.parse_vec3(&line.tokens[1], lno)?;
+                let mut flag_toks = Vec::new();
+                for tok in &line.tokens[2..] {
+                    if is_flag_token(tok) {
+                        flag_toks.push(tok.clone());
+                    }
+                }
+                let f = parse_flags(&flag_toks, &self.env, lno)?;
+                let mut ms_list = vec![Vec3::ONE];
+                for &ax in &f.mirror {
+                    let cur = ms_list.len();
+                    for j in 0..cur {
+                        let mut s = ms_list[j];
+                        match ax {
+                            'x' => s.x = -s.x,
+                            'y' => s.y = -s.y,
+                            'z' => s.z = -s.z,
+                            _ => {}
+                        }
+                        ms_list.push(s);
+                    }
+                }
+                for ms in ms_list {
+                    pts.push(Vec3::new(p.x * ms.x, p.y * ms.y, p.z * ms.z));
+                }
+                i += 1;
+                continue;
+            }
+            if op0 == "pts" || op0 == "points" {
+                if line.tokens.len() < 2 {
+                    return Err(format!("line {lno}: pts requires <x0:y0:z0,...> [m=x|y|z|xz]"));
+                }
+                let (plist, _) = self.parse_vec3_list_pinned(&line.tokens[1], lno)?;
+                let mut flag_toks = Vec::new();
+                for tok in &line.tokens[2..] {
+                    if is_flag_token(tok) {
+                        flag_toks.push(tok.clone());
+                    }
+                }
+                let f = parse_flags(&flag_toks, &self.env, lno)?;
+                let mut ms_list = vec![Vec3::ONE];
+                for &ax in &f.mirror {
+                    let cur = ms_list.len();
+                    for j in 0..cur {
+                        let mut s = ms_list[j];
+                        match ax {
+                            'x' => s.x = -s.x,
+                            'y' => s.y = -s.y,
+                            'z' => s.z = -s.z,
+                            _ => {}
+                        }
+                        ms_list.push(s);
+                    }
+                }
+                for p in plist {
+                    for ms in &ms_list {
+                        pts.push(Vec3::new(p.x * ms.x, p.y * ms.y, p.z * ms.z));
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            sub_lines.push(line.clone());
+            i += 1;
+        }
+        if !sub_lines.is_empty() {
+            let child = self.eval_lines(&sub_lines, Some("cell:0,0"), overrides, depth + 1)?;
+            for t in &child.tris {
+                pts.push(t.a);
+                pts.push(t.b);
+                pts.push(t.c);
+            }
+        }
+        Ok(build_convex_hull(&pts, bevel, hull_mat))
+    }
+
+    fn eval_skin_block(
+        &mut self,
+        lines: &[RawLine],
+        base_mat: ResolvedMat,
+        fc: &FaceMats,
+        flags: &CommonFlags,
+        overrides: &HashMap<String, String>,
+        lineno: usize,
+    ) -> Result<Mesh, String> {
+        let mut rings: Vec<Vec<Vec3>> = Vec::new();
+        let mut bands: Vec<SkinBand> = Vec::new();
+
+        for line in lines {
+            let lno = line.lineno;
+            let op0 = line.tokens[0].to_ascii_lowercase();
+            if op0.starts_with('$') {
+                parse_var_line(&line.tokens, &mut self.env, lno)?;
+                continue;
+            }
+            if op0 == "ring" || op0 == "sec" || op0 == "section" {
+                let mut axis_plane: Option<(char, f32)> = None;
+                let mut pts_tok: Option<&str> = None;
+                let mut rflag_toks = Vec::new();
+                let mut ti = 1usize;
+                while ti < line.tokens.len() {
+                    let tok = &line.tokens[ti];
+                    if let Some((k, v)) = tok.split_once('=') {
+                        match k.to_ascii_lowercase().as_str() {
+                            "x" | "y" | "z" => {
+                                let ax = k.chars().next().unwrap().to_ascii_lowercase();
+                                let val_str = if v.is_empty() && ti + 1 < line.tokens.len() {
+                                    ti += 1;
+                                    line.tokens[ti].as_str()
+                                } else {
+                                    v
+                                };
+                                let val = self.env.eval_f32(val_str).map_err(|e| format!("line {lno}: {e}"))?;
+                                axis_plane = Some((ax, val));
+                            }
+                            _ => rflag_toks.push(tok.clone()),
+                        }
+                    } else if pts_tok.is_none() {
+                        pts_tok = Some(tok.as_str());
+                    }
+                    ti += 1;
+                }
+                let rflags = parse_flags(&rflag_toks, &self.env, lno)?;
+                let pstr = pts_tok.ok_or_else(|| {
+                    format!("line {lno}: ring requires <x0:y0,...> (with z=/y=/x=) or <x0:y0:z0,...>")
+                })?;
+                let rcurve = self.opt_curve(&rflags, lno)?;
+                let rsub = self.opt_u32(&rflags, "sub", 4, lno)? as usize;
+                let rpts: Vec<Vec3> = if let Some((ax, val)) = axis_plane {
+                    let (p2, pins) = self.parse_vec2_pairs_pinned(pstr, lno)?;
+                    let p2 = eval_curve_2d(&p2, &pins, rcurve, rsub, false);
+                    p2.into_iter()
+                        .map(|p| match ax {
+                            'x' => Vec3::new(val, p.x, p.y),
+                            'y' => Vec3::new(p.x, val, p.y),
+                            _ => Vec3::new(p.x, p.y, val),
+                        })
+                        .collect()
+                } else {
+                    let (p3, pins) = self.parse_vec3_list_pinned(pstr, lno)?;
+                    eval_curve_3d(&p3, &pins, rcurve, rsub, false)
+                };
+                if rpts.len() < 2 {
+                    return Err(format!("line {lno}: ring must contain at least 2 points"));
+                }
+                rings.push(rpts);
+            } else if op0 == "band" || op0 == "strip" {
+                // band [s=r0..r1] <i0..i1|i> <mat>
+                let mut pos_toks = Vec::new();
+                let mut ring_range: (Option<usize>, Option<usize>) = (None, None);
+                for tok in &line.tokens[1..] {
+                    if let Some((k, v)) = tok.split_once('=') {
+                        if matches!(k.to_ascii_lowercase().as_str(), "s" | "r" | "rings" | "stations") {
+                            let (rs, re) = parse_index_range(v, lno)?;
+                            ring_range = (Some(rs), Some(re));
+                        }
+                    } else {
+                        pos_toks.push(tok.as_str());
+                    }
+                }
+                if pos_toks.len() < 2 {
+                    return Err(format!("line {lno}: band requires <i0..i1> <mat>"));
+                }
+                let (s0, s1) = parse_index_range(pos_toks[0], lno)?;
+                let bmat = self.resolve_mat_name(pos_toks[1], overrides, lno)?;
+                bands.push(SkinBand {
+                    strip_start: s0,
+                    strip_end: s1,
+                    ring_start: ring_range.0,
+                    ring_end: ring_range.1,
+                    mat: bmat,
+                });
+            } else {
+                return Err(format!(
+                    "line {lno}: unknown statement '{}' inside skin block (use ring or band)",
+                    line.tokens[0]
+                ));
+            }
+        }
+
+        if rings.len() < 2 {
+            return Err(format!("line {lineno}: skin requires at least 2 ring stations"));
+        }
+
+        // Auto-detect half-body m=x profile (all rings start & end on X ~= 0)
+        let is_half_x = flags.mirror.contains(&'x')
+            && rings.iter().all(|r| r[0].x.abs() < 1e-3 && r.last().unwrap().x.abs() < 1e-3);
+        let closed_ring = match flags.extras.get("closed").map(|s| s.as_str()) {
+            Some("1") | Some("true") | Some("yes") => true,
+            Some("0") | Some("false") | Some("no") => false,
+            _ => !is_half_x,
+        };
+        let capped = self.opt_bool(flags, "cap", true);
+
+        // Optional longitudinal spline interpolation across stations (`curve=catmull|chaikin|bezier`)
+        let curve = self.opt_curve(flags, lineno)?;
+        let sub = self.opt_u32(flags, "sub", 4, lineno)? as usize;
+        if curve != CurveMode::None && rings.len() >= 3 && sub > 1 {
+            let target_n = rings.iter().map(|r| r.len()).max().unwrap_or(0);
+            let resampled: Vec<Vec<Vec3>> = rings
+                .iter()
+                .map(|r| {
+                    if r.len() == target_n {
+                        r.clone()
+                    } else {
+                        // uniform resample
+                        let mut out = Vec::with_capacity(target_n);
+                        for k in 0..target_n {
+                            let u = k as f32 / (target_n - 1).max(1) as f32 * (r.len() - 1) as f32;
+                            let idx = (u.floor() as usize).min(r.len() - 2);
+                            let f = u - idx as f32;
+                            out.push(r[idx].lerp(r[idx + 1], f));
+                        }
+                        out
+                    }
+                })
+                .collect();
+            let mut tracks: Vec<Vec<Vec3>> = Vec::with_capacity(target_n);
+            let pins = vec![false; resampled.len()];
+            for k in 0..target_n {
+                let col: Vec<Vec3> = resampled.iter().map(|r| r[k]).collect();
+                tracks.push(eval_curve_3d(&col, &pins, curve, sub, false));
+            }
+            let new_rn = tracks[0].len();
+            let mut new_rings = Vec::with_capacity(new_rn);
+            for ri in 0..new_rn {
+                let mut ring = Vec::with_capacity(target_n);
+                for tr in &tracks {
+                    ring.push(tr[ri]);
+                }
+                new_rings.push(ring);
+            }
+            // Scale any station-scoped band indices proportionally
+            if !bands.is_empty() && new_rn != rings.len() {
+                let old_segs = (rings.len() - 1).max(1);
+                let new_segs = (new_rn - 1).max(1);
+                for b in &mut bands {
+                    if let Some(rs) = b.ring_start {
+                        b.ring_start = Some(rs * new_segs / old_segs);
+                    }
+                    if let Some(re) = b.ring_end {
+                        b.ring_end = Some((re * new_segs + old_segs - 1) / old_segs);
+                    }
+                }
+            }
+            rings = new_rings;
+        }
+
+        Ok(build_skin(&rings, closed_ring, is_half_x, capped, &bands, base_mat, fc))
+    }
+
+    /// Parse `sweep` path stations: `[!]x:y:z[/sx[:sy]][/tw],...`
+    fn parse_sweep_path_pinned(
+        &self,
+        s: &str,
+        lineno: usize,
+    ) -> Result<(Vec<CurveStation>, Vec<bool>), String> {
+        let mut out = Vec::new();
+        let mut pins = Vec::new();
+        for (idx, item) in split_top_level(s, ',').into_iter().enumerate() {
+            let trimmed = item.trim();
+            let (pinned, clean) = match trimmed.strip_prefix('!') {
+                Some(rest) => (true, rest),
+                None => (false, trimmed),
+            };
+            let slash: Vec<&str> = clean.split('/').collect();
+            let p_parts: Vec<&str> = slash[0].split(':').collect();
+            if p_parts.len() != 3 {
+                return Err(format!("line {lineno}: expected x:y:z in sweep path '{item}'"));
+            }
+            let pos = Vec3::new(
+                self.env.eval_f32(p_parts[0]).map_err(|e| format!("line {lineno}: {e}"))?,
+                self.env.eval_f32(p_parts[1]).map_err(|e| format!("line {lineno}: {e}"))?,
+                self.env.eval_f32(p_parts[2]).map_err(|e| format!("line {lineno}: {e}"))?,
+            );
+            let (mut sx, mut sy) = (1.0f32, 1.0f32);
+            let mut twist_deg = 0.0f32;
+            if let Some(&sc_tok) = slash.get(1) {
+                if !sc_tok.is_empty() {
+                    let sp: Vec<&str> = sc_tok.split(':').collect();
+                    match sp.as_slice() {
+                        [u] => {
+                            let v = self.env.eval_f32(u).map_err(|e| format!("line {lineno}: {e}"))?;
+                            sx = v;
+                            sy = v;
+                        }
+                        [a, b] => {
+                            sx = self.env.eval_f32(a).map_err(|e| format!("line {lineno}: {e}"))?;
+                            sy = self.env.eval_f32(b).map_err(|e| format!("line {lineno}: {e}"))?;
+                        }
+                        _ => return Err(format!("line {lineno}: bad sweep scale '{sc_tok}'")),
+                    }
+                }
+            }
+            if let Some(&tw_tok) = slash.get(2) {
+                if !tw_tok.is_empty() {
+                    twist_deg = self.env.eval_f32(tw_tok).map_err(|e| format!("line {lineno}: {e}"))?;
+                }
+            }
+            out.push(CurveStation {
+                pos,
+                sx,
+                sy,
+                twist_deg,
+                src_idx: idx,
+            });
+            pins.push(pinned);
+        }
+        Ok((out, pins))
     }
 
     fn eval_csg_block(
@@ -1881,6 +2399,20 @@ impl<'a> EvalCtx<'a> {
         overrides: &HashMap<String, String>,
         lineno: usize,
     ) -> Result<(), String> {
+        self.eval_primitive_with_holes(out, op, args, inherited_mat, overrides, &[], lineno)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eval_primitive_with_holes(
+        &self,
+        out: &mut Mesh,
+        op: &str,
+        args: &[String],
+        inherited_mat: Option<&str>,
+        overrides: &HashMap<String, String>,
+        extra_holes: &[PrismHole],
+        lineno: usize,
+    ) -> Result<(), String> {
         let mut idx = 0usize;
         let tag = take_tag(args, &mut idx);
         let mut pos_args = Vec::new();
@@ -2056,9 +2588,25 @@ impl<'a> EvalCtx<'a> {
                     .env
                     .eval_f32(&rest[1])
                     .map_err(|e| format!("line {lineno}: {e}"))?;
-                let pts = self.parse_vec2_pairs(&rest[2], lineno)?;
+                let (raw_pts, pins) = self.parse_vec2_pairs_pinned(&rest[2], lineno)?;
+                let curve = self.opt_curve(&flags, lineno)?;
+                let sub = self.opt_u32(&flags, "sub", 4, lineno)? as usize;
+                let pts = eval_curve_2d(&raw_pts, &pins, curve, sub, true);
                 let bev = self.opt_f32(&flags, "bev", 0.0, lineno)?;
-                build_prism(&pts, depth, bev, mat, &fc)
+                let bseg = self.opt_u32(&flags, "bseg", 1, lineno)?;
+                let mut all_holes = extra_holes.to_vec();
+                if let Some(hstr) = flags.extras.get("hole") {
+                    for hpart in split_top_level(hstr, ';') {
+                        let hp = hpart.trim();
+                        if hp.is_empty() {
+                            continue;
+                        }
+                        let (raw_h, hpins) = self.parse_vec2_pairs_pinned(hp, lineno)?;
+                        let hpts = eval_curve_2d(&raw_h, &hpins, curve, sub, true);
+                        all_holes.push(PrismHole { pts: hpts, mat: None });
+                    }
+                }
+                build_prism_with_holes(&pts, &all_holes, depth, bev, bseg, mat, &fc)
             }
             "lat" | "lathe" => {
                 default_anchor = Anchor::Origin;
@@ -2066,8 +2614,11 @@ impl<'a> EvalCtx<'a> {
                     return Err(format!("line {lineno}: lat requires <pos> <r0:y0,r1:y1,...>"));
                 }
                 pos = self.parse_vec3(&rest[0], lineno)?;
-                let pairs = self.parse_vec2_pairs(&rest[1], lineno)?;
-                let prof: Vec<(f32, f32)> = pairs.into_iter().map(|v| (v.x, v.y)).collect();
+                let (raw_pairs, pins) = self.parse_vec2_pairs_pinned(&rest[1], lineno)?;
+                let curve = self.opt_curve(&flags, lineno)?;
+                let sub = self.opt_u32(&flags, "sub", 4, lineno)? as usize;
+                let pairs = eval_curve_2d(&raw_pairs, &pins, curve, sub, false);
+                let prof: Vec<(f32, f32)> = pairs.into_iter().map(|v| (v.x.max(0.0), v.y)).collect();
                 let seg = self.opt_u32(&flags, "seg", 12, lineno)?;
                 let cap = self.opt_bool(&flags, "cap", true);
                 build_lathe(&prof, seg, cap, mat, &fc)
@@ -2084,10 +2635,35 @@ impl<'a> EvalCtx<'a> {
                     .env
                     .eval_list_f32(&rest[1])
                     .map_err(|e| format!("line {lineno}: {e}"))?;
-                let pts = self.parse_vec3_list(&rest[2], lineno)?;
+                let (raw_pts, pins) = self.parse_vec3_list_pinned(&rest[2], lineno)?;
+                let curve = self.opt_curve(&flags, lineno)?;
+                let sub = self.opt_u32(&flags, "sub", 4, lineno)? as usize;
                 let seg = self.opt_u32(&flags, "seg", 8, lineno)?;
                 let cap = self.opt_bool(&flags, "cap", true);
-                build_tube(&pts, &radii, seg, cap, mat)
+                if curve != CurveMode::None && raw_pts.len() >= 3 {
+                    let interp_two = radii.len() == 2 && raw_pts.len() > 2;
+                    let arcs = crate::mesh::curves::cumulative_arc_lengths(&raw_pts);
+                    let total_a = arcs.last().copied().unwrap_or(1.0).max(1e-6);
+                    let ctrl_st: Vec<CurveStation> = raw_pts
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, &p)| {
+                            let r = if interp_two {
+                                let u = (arcs[idx] / total_a).clamp(0.0, 1.0);
+                                radii[0] + (radii[1] - radii[0]) * u
+                            } else {
+                                radii.get(idx).copied().unwrap_or_else(|| *radii.last().unwrap_or(&0.1))
+                            };
+                            CurveStation { pos: p, sx: r, sy: r, twist_deg: 0.0, src_idx: idx }
+                        })
+                        .collect();
+                    let sub_st = eval_stations_3d(&ctrl_st, &pins, curve, sub);
+                    let pts: Vec<Vec3> = sub_st.iter().map(|s| s.pos).collect();
+                    let sub_r: Vec<f32> = sub_st.iter().map(|s| s.sx).collect();
+                    build_tube(&pts, &sub_r, seg, cap, mat)
+                } else {
+                    build_tube(&raw_pts, &radii, seg, cap, mat)
+                }
             }
             "lof" | "loft" => {
                 default_anchor = Anchor::Origin;
@@ -2097,7 +2673,43 @@ impl<'a> EvalCtx<'a> {
                     ));
                 }
                 pos = self.parse_vec3(&rest[0], lineno)?;
-                let sections = self.parse_loft_sections(&rest[1], overrides, lineno)?;
+                let (raw_sections, pins) = self.parse_loft_sections_pinned(&rest[1], overrides, lineno)?;
+                let curve = self.opt_curve(&flags, lineno)?;
+                let sub = self.opt_u32(&flags, "sub", 4, lineno)? as usize;
+                let sections = if curve != CurveMode::None && raw_sections.len() >= 3 {
+                    let ctrl_st: Vec<CurveStation> = raw_sections
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, s)| CurveStation {
+                            pos: s.pos,
+                            sx: s.rx,
+                            sy: s.ry,
+                            twist_deg: s.twist_deg,
+                            src_idx: idx,
+                        })
+                        .collect();
+                    let sub_st = eval_stations_3d(&ctrl_st, &pins, curve, sub);
+                    let mut out_s = Vec::with_capacity(sub_st.len());
+                    let mut last_src: Option<usize> = None;
+                    for st in sub_st {
+                        let m_opt = if last_src != Some(st.src_idx) {
+                            last_src = Some(st.src_idx);
+                            raw_sections[st.src_idx].mat
+                        } else {
+                            None
+                        };
+                        out_s.push(LoftSection {
+                            pos: st.pos,
+                            rx: st.sx,
+                            ry: st.sy,
+                            twist_deg: st.twist_deg,
+                            mat: m_opt,
+                        });
+                    }
+                    out_s
+                } else {
+                    raw_sections
+                };
                 let seg = self.opt_u32(&flags, "seg", 10, lineno)?;
                 let ph = self.opt_f32(&flags, "ph", 0.0, lineno)?;
                 let cap = self.opt_bool(&flags, "cap", true);
@@ -2195,6 +2807,45 @@ impl<'a> EvalCtx<'a> {
                 }
                 m
             }
+            "sweep" => {
+                default_anchor = Anchor::Origin;
+                if rest.is_empty() {
+                    return Err(format!(
+                        "line {lineno}: sweep requires <pos> prof=<x:y,...> path=<x:y:z[/sx[:sy]][/tw],...>"
+                    ));
+                }
+                pos = self.parse_vec3(&rest[0], lineno)?;
+                let prof_str = flags
+                    .extras
+                    .get("prof")
+                    .map(|s| s.as_str())
+                    .or_else(|| rest.get(1).map(|s| s.as_str()))
+                    .ok_or_else(|| format!("line {lineno}: sweep requires prof=<x:y,...>"))?;
+                let path_str = flags
+                    .extras
+                    .get("path")
+                    .map(|s| s.as_str())
+                    .or_else(|| rest.get(2).map(|s| s.as_str()))
+                    .ok_or_else(|| format!("line {lineno}: sweep requires path=<x:y:z,...>"))?;
+                let (raw_prof, prof_pins) = self.parse_vec2_pairs_pinned(prof_str, lineno)?;
+                let pcurve = match flags.extras.get("pcurve") {
+                    Some(s) => CurveMode::parse(s).ok_or_else(|| {
+                        format!("line {lineno}: unknown pcurve='{s}' (use catmull|chaikin|bezier|none)")
+                    })?,
+                    None => CurveMode::None,
+                };
+                let psub = self.opt_u32(&flags, "psub", 4, lineno)? as usize;
+                let closed = self.opt_bool(&flags, "closed", true);
+                let prof = eval_curve_2d(&raw_prof, &prof_pins, pcurve, psub, closed);
+
+                let (raw_stations, path_pins) = self.parse_sweep_path_pinned(path_str, lineno)?;
+                let curve = self.opt_curve(&flags, lineno)?;
+                let sub = self.opt_u32(&flags, "sub", 4, lineno)? as usize;
+                let stations = eval_stations_3d(&raw_stations, &path_pins, curve, sub);
+                let cap = self.opt_bool(&flags, "cap", true);
+                let ds = self.opt_bool(&flags, "ds", !closed);
+                build_sweep(&prof, &stations, closed, cap, ds, mat, &fc)
+            }
             "rib" | "ribbon" => {
                 default_anchor = Anchor::Bottom;
                 if rest.len() < 2 {
@@ -2289,10 +2940,25 @@ impl<'a> EvalCtx<'a> {
         }
     }
 
-    fn parse_vec2_pairs(&self, s: &str, lineno: usize) -> Result<Vec<Vec2>, String> {
+    fn opt_curve(&self, flags: &CommonFlags, lineno: usize) -> Result<CurveMode, String> {
+        match flags.extras.get("curve") {
+            Some(s) => CurveMode::parse(s).ok_or_else(|| {
+                format!("line {lineno}: unknown curve='{s}' (use catmull|chaikin|bezier|none)")
+            }),
+            None => Ok(CurveMode::None),
+        }
+    }
+
+    fn parse_vec2_pairs_pinned(&self, s: &str, lineno: usize) -> Result<(Vec<Vec2>, Vec<bool>), String> {
         let mut out = Vec::new();
+        let mut pins = Vec::new();
         for item in split_top_level(s, ',') {
-            let parts: Vec<&str> = item.split(':').collect();
+            let trimmed = item.trim();
+            let (pinned, clean) = match trimmed.strip_prefix('!') {
+                Some(rest) => (true, rest),
+                None => (false, trimmed),
+            };
+            let parts: Vec<&str> = clean.split(':').collect();
             if parts.len() != 2 {
                 return Err(format!("line {lineno}: expected x:y pair, got '{item}'"));
             }
@@ -2305,8 +2971,9 @@ impl<'a> EvalCtx<'a> {
                 .eval_f32(parts[1])
                 .map_err(|e| format!("line {lineno}: {e}"))?;
             out.push(Vec2::new(x, y));
+            pins.push(pinned);
         }
-        Ok(out)
+        Ok((out, pins))
     }
 
     fn resolve_uv_spec(
@@ -2503,10 +3170,16 @@ impl<'a> EvalCtx<'a> {
         Ok(())
     }
 
-    fn parse_vec3_list(&self, s: &str, lineno: usize) -> Result<Vec<Vec3>, String> {
+    fn parse_vec3_list_pinned(&self, s: &str, lineno: usize) -> Result<(Vec<Vec3>, Vec<bool>), String> {
         let mut out = Vec::new();
+        let mut pins = Vec::new();
         for item in split_top_level(s, ',') {
-            let parts: Vec<&str> = item.split(':').collect();
+            let trimmed = item.trim();
+            let (pinned, clean) = match trimmed.strip_prefix('!') {
+                Some(rest) => (true, rest),
+                None => (false, trimmed),
+            };
+            let parts: Vec<&str> = clean.split(':').collect();
             if parts.len() != 3 {
                 return Err(format!("line {lineno}: expected x:y:z triple, got '{item}'"));
             }
@@ -2514,20 +3187,27 @@ impl<'a> EvalCtx<'a> {
             let y = self.env.eval_f32(parts[1]).map_err(|e| format!("line {lineno}: {e}"))?;
             let z = self.env.eval_f32(parts[2]).map_err(|e| format!("line {lineno}: {e}"))?;
             out.push(Vec3::new(x, y, z));
+            pins.push(pinned);
         }
-        Ok(out)
+        Ok((out, pins))
     }
 
-    /// Format per section: `x:y:z/rx:ry[/twist_deg][/mat]` or `x:y:z/r[/mat]`
-    fn parse_loft_sections(
+    /// Format per section: `[!]x:y:z/rx:ry[/twist_deg][/mat]` or `[!]x:y:z/r[/mat]`
+    fn parse_loft_sections_pinned(
         &self,
         s: &str,
         overrides: &HashMap<String, String>,
         lineno: usize,
-    ) -> Result<Vec<LoftSection>, String> {
+    ) -> Result<(Vec<LoftSection>, Vec<bool>), String> {
         let mut out = Vec::new();
+        let mut pins = Vec::new();
         for item in split_top_level(s, ',') {
-            let slash: Vec<&str> = item.split('/').collect();
+            let trimmed = item.trim();
+            let (pinned, clean) = match trimmed.strip_prefix('!') {
+                Some(rest) => (true, rest),
+                None => (false, trimmed),
+            };
+            let slash: Vec<&str> = clean.split('/').collect();
             if slash.len() < 2 {
                 return Err(format!(
                     "line {lineno}: loft section expects x:y:z/rx:ry[/tw][/mat], got '{item}'"
@@ -2573,8 +3253,9 @@ impl<'a> EvalCtx<'a> {
                 twist_deg,
                 mat,
             });
+            pins.push(pinned);
         }
-        Ok(out)
+        Ok((out, pins))
     }
 
     fn opt_f32(&self, flags: &CommonFlags, key: &str, def: f32, lineno: usize) -> Result<f32, String> {
@@ -2701,6 +3382,15 @@ fn emit_mirrored_sockets(
 
 fn apply_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
     let smooth_any = flags.smooth || flags.weighted_normals.is_some();
+    if flags.subdiv > 0 {
+        apply_catmull_clark(mesh, flags.subdiv, flags.crease, smooth_any);
+    }
+    if let Some(ref tp) = flags.taper {
+        mesh.apply_taper(tp.scale_end, tp.along, smooth_any);
+    }
+    if let Some(ref sh) = flags.shear {
+        mesh.apply_shear(sh.amount, sh.along, sh.toward, smooth_any);
+    }
     if let Some(ref tw) = flags.twist {
         mesh.apply_twist(tw.deg, tw.axis, smooth_any);
     }
@@ -2747,9 +3437,28 @@ fn emit_instanced(
 
     let base_trs = Mat4::from_trs(pos, flags.rot, flags.scale);
 
-    // Step 1: Collect linear repeat or radial array matrices
+    // Step 1: Collect linear repeat, radial array, or curve-repeat (`crep=`) matrices
     let mut instances: Vec<Mat4> = Vec::new();
-    if let Some(ref rep) = flags.repeat {
+    if let Some(ref cr) = flags.curve_repeat {
+        let frames = sample_curve_frames_arc_length(&cr.pts, &cr.pins, cr.count.max(1));
+        for (cpos, right, up, tan) in frames {
+            let local_rs = Mat4::from_trs(Vec3::ZERO, flags.rot, flags.scale);
+            let m = if cr.align {
+                let basis = Mat4 {
+                    m: [
+                        [right.x, right.y, right.z, 0.0],
+                        [up.x, up.y, up.z, 0.0],
+                        [tan.x, tan.y, tan.z, 0.0],
+                        [pos.x + cpos.x, pos.y + cpos.y, pos.z + cpos.z, 1.0],
+                    ],
+                };
+                basis.mul(local_rs)
+            } else {
+                Mat4::translation(pos + cpos).mul(local_rs)
+            };
+            instances.push(m);
+        }
+    } else if let Some(ref rep) = flags.repeat {
         for i in 0..rep.count.max(1) {
             let fi = i as f32;
             let t = Mat4::from_trs(pos + rep.step * fi, flags.rot + rep.rot_step * fi, flags.scale);
@@ -2914,6 +3623,89 @@ fn parse_flags(tokens: &[String], env: &ExprEnv, lineno: usize) -> Result<Common
                 let axis = parts[1].chars().next().unwrap_or('y').to_ascii_lowercase();
                 f.twist = Some(TwistSpec { deg, axis });
             }
+            "shear" => {
+                // shear=<amt>:<along>:<toward>
+                let parts: Vec<&str> = v.split(':').collect();
+                if parts.len() < 3 {
+                    return Err(format!("line {lineno}: shear expects amt:along:toward"));
+                }
+                let amount = env.eval_f32(parts[0]).map_err(|e| format!("line {lineno}: {e}"))?;
+                let along = parts[1].chars().next().unwrap_or('y').to_ascii_lowercase();
+                let toward = parts[2].chars().next().unwrap_or('z').to_ascii_lowercase();
+                f.shear = Some(ShearSpec { amount, along, toward });
+            }
+            "taper" => {
+                // taper=<s|s0,s1>:<along>
+                let parts: Vec<&str> = v.split(':').collect();
+                if parts.len() < 2 {
+                    return Err(format!("line {lineno}: taper expects scale_end:along (or s0,s1:along)"));
+                }
+                let vals = env.eval_list_f32(parts[0]).map_err(|e| format!("line {lineno}: {e}"))?;
+                let scale_end = match vals.as_slice() {
+                    [u] => Vec2::new(*u, *u),
+                    [a, b] => Vec2::new(*a, *b),
+                    _ => return Err(format!("line {lineno}: taper scale expects scalar or s0,s1")),
+                };
+                let along = parts[1].chars().next().unwrap_or('y').to_ascii_lowercase();
+                f.taper = Some(TaperSpec { scale_end, along });
+            }
+            "subdiv" | "sd" => {
+                let lv = env.eval_f32(v).map_err(|e| format!("line {lineno}: {e}"))?;
+                f.subdiv = lv.round().clamp(0.0, 3.0) as u32;
+            }
+            "crease" => {
+                for item in v.split(',') {
+                    let it = item.trim().to_ascii_lowercase();
+                    if it.is_empty() {
+                        continue;
+                    }
+                    if it == "mat" || it == "material" {
+                        f.crease.material = true;
+                    } else {
+                        let deg = env.eval_f32(&it).map_err(|e| format!("line {lineno}: {e}"))?;
+                        f.crease.angle_deg = Some(deg.clamp(1.0, 179.0));
+                    }
+                }
+            }
+            "crep" => {
+                // crep=<N>:<x0:y0:z0,x1:y1:z1,...>[:align=0|1]
+                let (cnt_str, rest) = v.split_once(':').ok_or_else(|| {
+                    format!("line {lineno}: crep expects N:x0:y0:z0,x1:y1:z1,...[:align=0|1]")
+                })?;
+                let count = env
+                    .eval_f32(cnt_str)
+                    .map_err(|e| format!("line {lineno}: {e}"))?
+                    .round()
+                    .max(1.0) as usize;
+                let (pts_str, align) = if let Some((p, al)) = rest.rsplit_once(":align=") {
+                    let a = al != "0" && !al.eq_ignore_ascii_case("false") && !al.eq_ignore_ascii_case("no");
+                    (p, a)
+                } else {
+                    (rest, true)
+                };
+                let mut pts = Vec::new();
+                let mut pins = Vec::new();
+                for item in split_top_level(pts_str, ',') {
+                    let trimmed = item.trim();
+                    let (pinned, clean) = match trimmed.strip_prefix('!') {
+                        Some(r) => (true, r),
+                        None => (false, trimmed),
+                    };
+                    let parts: Vec<&str> = clean.split(':').collect();
+                    if parts.len() != 3 {
+                        return Err(format!("line {lineno}: crep point expects x:y:z, got '{item}'"));
+                    }
+                    let x = env.eval_f32(parts[0]).map_err(|e| format!("line {lineno}: {e}"))?;
+                    let y = env.eval_f32(parts[1]).map_err(|e| format!("line {lineno}: {e}"))?;
+                    let z = env.eval_f32(parts[2]).map_err(|e| format!("line {lineno}: {e}"))?;
+                    pts.push(Vec3::new(x, y, z));
+                    pins.push(pinned);
+                }
+                if pts.len() < 2 {
+                    return Err(format!("line {lineno}: crep requires at least 2 curve points"));
+                }
+                f.curve_repeat = Some(CurveRepeatSpec { count, pts, pins, align });
+            }
             "rep" => {
                 // rep=N:dx,dy,dz[:rx,ry,rz]
                 let parts: Vec<&str> = v.split(':').collect();
@@ -2988,6 +3780,26 @@ fn parse_flags(tokens: &[String], env: &ExprEnv, lineno: usize) -> Result<Common
     Ok(f)
 }
 
+fn is_pri_block_start(lines: &[RawLine], idx: usize) -> bool {
+    let Some(line) = lines.get(idx) else {
+        return false;
+    };
+    let op = line.tokens[0].to_ascii_lowercase();
+    if op != "pri" && op != "prism" {
+        return false;
+    }
+    let mut k = idx + 1;
+    while k < lines.len() {
+        let next_op = lines[k].tokens[0].to_ascii_lowercase();
+        if next_op.starts_with('$') {
+            k += 1;
+            continue;
+        }
+        return next_op == "hole";
+    }
+    false
+}
+
 fn collect_block(
     lines: &[RawLine],
     start: usize,
@@ -2999,7 +3811,12 @@ fn collect_block(
     let mut i = start;
     while i < lines.len() {
         let op = lines[i].tokens[0].to_ascii_lowercase();
-        if matches!(op.as_str(), "def" | "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape" | "csg" | "sdf" | "meta") {
+        if matches!(
+            op.as_str(),
+            "def" | "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape"
+                | "csg" | "sdf" | "meta" | "skin" | "hull"
+        ) || is_pri_block_start(lines, i)
+        {
             depth += 1;
             body.push(lines[i].clone());
         } else if op == "end" {
@@ -3067,12 +3884,33 @@ fn is_flag_token(tok: &str) -> bool {
     }
 }
 
+fn parse_index_range(s: &str, lineno: usize) -> Result<(usize, usize), String> {
+    if let Some((a, b)) = s.split_once("..") {
+        let start: usize = a
+            .trim()
+            .parse()
+            .map_err(|_| format!("line {lineno}: invalid range start in '{s}'"))?;
+        let end: usize = b
+            .trim()
+            .parse()
+            .map_err(|_| format!("line {lineno}: invalid range end in '{s}'"))?;
+        Ok((start, end.max(start + 1)))
+    } else {
+        let idx: usize = s
+            .trim()
+            .parse()
+            .map_err(|_| format!("line {lineno}: invalid index '{s}'"))?;
+        Ok((idx, idx + 1))
+    }
+}
+
 fn is_mesh_op(tok: &str) -> bool {
     matches!(
         tok.to_ascii_lowercase().as_str(),
         "box" | "cube" | "cyl" | "cone" | "cap" | "wdg" | "wedge" | "pyr" | "pyramid"
         | "ico" | "sphere" | "tor" | "torus" | "pri" | "prism" | "lat" | "lathe"
-        | "tub" | "tube" | "lof" | "loft" | "ter" | "terrain" | "tri" | "quad" | "rib" | "ribbon" | "use" | "grp" | "node"
+        | "tub" | "tube" | "lof" | "loft" | "ter" | "terrain" | "tri" | "quad"
+        | "rib" | "ribbon" | "sweep" | "skin" | "hull" | "use" | "grp" | "node"
     )
 }
 

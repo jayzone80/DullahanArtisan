@@ -1262,6 +1262,9 @@ Actions:    anim <name> [dur=1] [fps=24] [loop=0|1] ... end   (alias: action; gl
             mw  <sec|Nf> <morph_name> <weight> [i=step|lin|ease|easein|easeout|cubic]         (animates glTF morph weights!)
             ev  <sec|Nf> <event_name> [data...]               (e.g. ev 0.00 sfx:footstep_l)
 Colliders:  col <node_name> [x,y,z] [flags...] ... end   (exports separate child glTF node; mat optional inside)
+ConvexHull: hull [@id] [mat] [x,y,z] [bev=b] [flags...] ... end  (3D convex hull wrapping child prims and/or `pt x,y,z` / `pts ...`; works inside `col`)
+SkinLoft:   skin [@id] <mat> [x,y,z] [cap=1] [closed=0|1] [curve=catmull|chaikin|bezier] [sub=4] [flags...] ... end
+            ring [z=<v>|y=<v>|x=<v>] <u0:v0,...> [curve=...] [sub=4]  |  band [s=r0..r1] <i0..i1> <mat>
 Booleans:   csg [@id] [mat] [x,y,z] [simplify=1] [weld=1e-4] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>; auto coplanar face merge)
 Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets organic sculpting)
             SDF prims: sph <x,y,z> <r> | ell <x,y,z> <rx,ry,rz> | cap <x0,y0,z0> <x1,y1,z1> <r0[,r1]>
@@ -1269,7 +1272,7 @@ Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets orga
             SDF ops:   [add|sub|int|paint] <prim> ... [k=0] [r=rx,ry,rz] [m=x|y|z|xz]
 Instance:   use [@id] <name> [x,y,z] [flags...] [ov=old:new,...]
 Materials:  <swatch_name> | <tex_name> | <band_name> | cell:c,r | uv:u,v
-Primitives (1 line each):
+Primitives (1 line each; prefix `!` on any curve vertex to pin a sharp corner):
   box [@id] <mat> <x,y,z> <sx,sy,sz>          [t=tx,tz] [o=ox,oz] [bev=b] [fc=...]
   cyl [@id] <mat> <x,y,z> <r,h|rb,rt,h>       [seg=12] [cap=1] [bev=b] [fc=...]   (rt=0 -> cone)
   cap [@id] <mat> <x,y,z> <r,h|rb,rt,h>       [seg=10] [rings=4]
@@ -1277,19 +1280,24 @@ Primitives (1 line each):
   pyr [@id] <mat> <x,y,z> <sx,sy,sz>          [sides=4] [o=ox,oz] [fc=...]
   ico [@id] <mat> <x,y,z> <r>                 [sub=1] [jit=0] [seed=1] [mats=m1,m2,...]
   tor [@id] <mat> <x,y,z> <R,r>               [seg=16] [tseg=8]
-  pri [@id] <mat> <x,y,z> <depth> <x:y,...>   [bev=b] [fc=...]   (extrudes 2D XY polygon symmetrically over z=[-depth/2..+depth/2]; a=o keeps exact X,Y; use a=b to ground min-Y to 0)
-  lat [@id] <mat> <x,y,z> <r:y,...>           [seg=12] [cap=1] [fc=...]
-  tub [@id] <mat> <x,y,z> <r|r0,r1> <x:y:z,.> [seg=8] [cap=1]
-  lof [@id] <mat> <x,y,z> <x:y:z/rx:ry[/tw][/mat],...> [seg=10] [ph=0] [cap=1]
+  pri [@id] <mat> <x,y,z> <depth> <x:y,...>   [bev=b] [bseg=1..4] [curve=catmull|chaikin|bezier] [sub=4] [hole=...] [fc=...]
+      (extrudes 2D XY polygon symmetrically over z=[-depth/2..+depth/2]; a=o keeps exact X,Y; a=b grounds min-Y to 0;
+       optional block form `pri ... \n hole [mat] <x:y,...> [curve=...] [sub=4] \n end` for interior or open-edge cutouts)
+  lat [@id] <mat> <x,y,z> <r:y,...>           [seg=12] [cap=1] [curve=...] [sub=4] [fc=...]
+  tub [@id] <mat> <x,y,z> <r|r0,r1> <x:y:z,.> [seg=8] [cap=1] [curve=...] [sub=4]
+  lof [@id] <mat> <x,y,z> <x:y:z/rx:ry[/tw][/mat],...> [seg=10] [ph=0] [cap=1] [curve=...] [sub=4]
+  sweep [@id] <mat> <x,y,z> prof=<x:y,...> path=<x:y:z[/sx[:sy]][/tw],...> [curve=...] [sub=4] [closed=1|0] [cap=1] [fc=...]
   ter [@id] <mat> <x,y,z> <sx,sz>             [sub=8,8] [jit=.08] [mnd=0] [pin=1] [thk=0] [seed=1] [mats=...] [fc=...]
   tri [@id] <mat> <x0:y0:z0> <x1:y1:z1> <x2:y2:z2> [ds=0|1] [off=.001] [fc=...]
   quad [@id] <mat> <p0> <p1> <p2> <p3>        [uv=u0,v0,u1,v1|band] [uvs=] [uvo=] [uvr=] [ds=0|1]
   rib [@id] <mat> <x,y,z> <w0,w1,h[,curve]>   [seg=4] [ds=1] [off=.001] [fc=...]   (curved tapered blade/ribbon)
 Universal flags:
-  r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/ter)
+  r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/sweep/skin/hull/ter)
   m=x|y|z|xz  sm=0|1|w (crease-aware smooth)  wn=1|2..12 (face-weighted normals for crisp 1-seg bevels!)
+  subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases)
   uv=<band|v0..v1|u0,v0,u1,v1>  uvs=su[,sv]  uvo=ou,ov  uvr=deg  (for PBR tex/band mapped primitives)
-  bend=deg:along[:toward]  twist=deg:axis  rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]
+  shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
+  rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
 CLI flags:  --ov old:new[,old2:new2] (repeatable atomic palette swatch swap)  --ext-pal <prefix>  --sockets
 "#

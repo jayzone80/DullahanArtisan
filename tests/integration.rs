@@ -37,6 +37,7 @@ fn palette_and_all_example_models_build_validate_render() {
         "examples/models/fox_on_stones.mdl",
         "examples/models/workbench_tools.mdl",
         "examples/models/clockwork_automaton.mdl",
+        "examples/models/cyberpunk_street.mdl",
     ] {
         let (parsed, p, _) = load_and_compile_model(Path::new(mdl), None).unwrap();
         assert!(!parsed.mesh.tris.is_empty(), "{mdl} produced 0 tris");
@@ -901,4 +902,177 @@ fn post_csg_coplanar_simplification_reduces_beveled_booleans() {
     );
     let rep = validate_glb_bytes(&glb_simp).unwrap();
     assert!(rep.is_ok(), "simplified CSG GLB errors: {:?}", rep.errors);
+}
+
+#[test]
+fn spline_curves_on_pri_lat_tub_and_lof() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+pri @blade steel_mid 0,0,0 0.4 !-1.0:0,!1.0:0,0.8:0.7,0:1.1,-0.8:0.7 curve=catmull sub=4 bev=0.04 sm=1
+tub @stem  wood_oak  2,0,0 0.28,0.10 0:0:0,0.3:1.2:0.1,0.9:2.4:0.3,1.5:3.2:0.4 curve=catmull sub=5 seg=10 sm=1
+lat @vase  brass_gold -2,0,0 0.3:0,0.5:0.4,0.22:0.9,0.38:1.3 curve=chaikin sub=4 seg=12 sm=1
+lof @horn  stone_light 0,0,2 0:0:0/0.25:0.20/stone_light,0.4:0.7:0.1/0.18:0.15/15/brass_gold,0.9:1.3:0.3/0.06:0.06/30 curve=catmull sub=4 seg=10 sm=1
+"#;
+    let parsed = compile_model(src, "spline_kit", &pal).unwrap();
+    assert!(parsed.mesh.tris.len() > 400, "expected subdivided spline geometry, got {}", parsed.mesh.tris.len());
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "spline_kit", None).unwrap();
+    let rep = validate_glb_bytes(&glb).unwrap();
+    assert!(rep.is_ok(), "spline GLB errors: {:?}", rep.errors);
+
+    let mut opts = RenderOptions::default();
+    opts.width = 240;
+    opts.height = 180;
+    assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
+}
+
+#[test]
+fn prism_2d_holes_open_arch_and_multiseg_bevels() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    // 1. Interior cutout hole with multi-segment rounded bevel (bseg=3)
+    let frame_b1 = r#"
+pri @frame stone_light 0,0,0 0.6 -1.5:0,1.5:0,1.5:2.0,-1.5:2.0 bev=0.08 bseg=1 wn=1
+  hole iron_dark -0.7:0.5,0.7:0.5,0.7:1.5,-0.7:1.5
+end
+"#;
+    let frame_b3 = r#"
+pri @frame stone_light 0,0,0 0.6 -1.5:0,1.5:0,1.5:2.0,-1.5:2.0 bev=0.08 bseg=3 wn=1
+  hole iron_dark -0.7:0.5,0.7:0.5,0.7:1.5,-0.7:1.5
+end
+"#;
+    let p1 = compile_model(frame_b1, "frame_b1", &pal).unwrap();
+    let p3 = compile_model(frame_b3, "frame_b3", &pal).unwrap();
+    assert!(p3.mesh.tris.len() > p1.mesh.tris.len(), "bseg=3 should generate more bevel tris than bseg=1");
+    let iron_uv = pal.resolve_mat("iron_dark").unwrap().uv;
+    assert!(p3.mesh.tris.iter().any(|t| (t.uv.x - iron_uv.x).abs() < 1e-4 && (t.uv.y - iron_uv.y).abs() < 1e-4));
+    let (glb3, _) = export_glb(&p3.mesh, &pal, "frame_b3", None).unwrap();
+    let rep3 = validate_glb_bytes(&glb3).unwrap();
+    assert!(rep3.is_ok(), "interior-hole bseg=3 GLB errors: {:?}", rep3.errors);
+
+    // 2. Boundary-touching open-bottom archway hole with curved arch soffit + inline hole=
+    let arch_src = r#"
+pri @arch stone_light 0,0,0 1.2 -3.0:0,3.0:0,3.0:2.8,-3.0:2.8 bev=0.10 bseg=2 wn=1
+  hole stone_mid -1.6:0,-1.6:1.2,-1.0:2.0,0:2.2,1.0:2.0,1.6:1.2,1.6:0 curve=catmull sub=4
+end
+pri @washer steel_mid 4.5,1.0,0 0.2 -0.6:-0.6,0.6:-0.6,0.6:0.6,-0.6:0.6 hole=-0.25:-0.25,0.25:-0.25,0.25:0.25,-0.25:0.25 bev=0.03 bseg=2
+"#;
+    let arch = compile_model(arch_src, "arch_and_washer", &pal).unwrap();
+    let mid_uv = pal.resolve_mat("stone_mid").unwrap().uv;
+    assert!(arch.mesh.tris.iter().any(|t| (t.uv.x - mid_uv.x).abs() < 1e-4 && (t.uv.y - mid_uv.y).abs() < 1e-4));
+    let (glb_a, _) = export_glb(&arch.mesh, &pal, "arch_and_washer", None).unwrap();
+    let rep_a = validate_glb_bytes(&glb_a).unwrap();
+    assert!(rep_a.is_ok(), "archway GLB errors: {:?}", rep_a.errors);
+}
+
+#[test]
+fn arbitrary_profile_sweep_and_multistation_skin_loft() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+sweep @wing steel_mid 0,1.5,0 prof=-0.22:0.01,-0.06:0.05,0.20:0.00,0.04:-0.03 path=-1.2:0.1:-0.1/0.7:0.7,0:0:0/1.0:1.0,1.2:0.1:-0.1/0.7:0.7 curve=catmull sub=4 cap=1 sm=1
+
+skin @vessel olive_body 0,0,0 m=x sm=1 curve=catmull sub=3
+  ring z=-1.6 0:0.20,0.55:0.24,0.68:0.50,0.58:0.78,0.36:0.86,0:0.88
+  ring z=-0.6 0:0.16,0.72:0.20,0.86:0.56,0.76:0.88,0.44:1.08,0:1.12
+  ring z= 0.6 0:0.16,0.68:0.20,0.80:0.54,0.68:0.84,0.38:1.02,0:1.06
+  ring z= 1.6 0:0.22,0.36:0.24,0.42:0.36,0.36:0.44,0.18:0.46,0:0.46
+  band 3..4 glass_tint
+end
+
+skin @tapered_duct brass_gold 3.0,0.6,0 cap=1
+  ring z=-0.5 -0.3:-0.3,0.3:-0.3,0.3:0.3,-0.3:0.3
+  ring z= 0.5 -0.2:-0.1,0:-0.25,0.2:-0.1,0.2:0.2,0:0.3,-0.2:0.2
+end
+"#;
+    let parsed = compile_model(src, "sweep_skin", &pal).unwrap();
+    assert!(parsed.mesh.tris.len() > 200);
+    // Verify per-band translucent glass material was applied on the skin strips
+    assert!(parsed.mesh.tris.iter().any(|t| t.is_translucent));
+
+    let (glb, stats) = export_glb(&parsed.mesh, &pal, "sweep_skin", None).unwrap();
+    assert_eq!(stats.draw_calls, 2, "expected opaque + translucent draw calls");
+    let rep = validate_glb_bytes(&glb).unwrap();
+    assert!(rep.is_ok(), "sweep/skin GLB errors: {:?}", rep.errors);
+
+    let mut opts = RenderOptions::default();
+    opts.width = 240;
+    opts.height = 180;
+    assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
+}
+
+#[test]
+fn catmull_clark_subdivision_with_material_and_angle_creases() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+box @smooth_cube steel_mid 0,0.6,0 1,1,1 fc=t:brass_gold subdiv=2 crease=mat sm=1
+grp @creased_arch 2.2,0,0 subdiv=1 crease=60 sm=1
+  box wood_oak 0,0.5,0 1.2,1.0,0.8
+end
+"#;
+    let parsed = compile_model(src, "subdiv_test", &pal).unwrap();
+    // Cube (6 quads) -> subdiv=2 -> 6*16=96 quads = 192 tris; second box -> subdiv=1 -> 24 quads = 48 tris => 240 tris
+    assert_eq!(parsed.mesh.tris.len(), 240);
+
+    let brass_uv = pal.resolve_mat("brass_gold").unwrap().uv;
+    let steel_uv = pal.resolve_mat("steel_mid").unwrap().uv;
+    let brass_tris = parsed
+        .mesh
+        .tris
+        .iter()
+        .filter(|t| (t.uv.x - brass_uv.x).abs() < 1e-4 && (t.uv.y - brass_uv.y).abs() < 1e-4)
+        .count();
+    assert_eq!(brass_tris, 32, "top face should subdivide into exactly 16 quads (32 tris) without bleeding");
+    assert!(parsed.mesh.tris.iter().any(|t| (t.uv.x - steel_uv.x).abs() < 1e-4));
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "subdiv_test", None).unwrap();
+    let rep = validate_glb_bytes(&glb).unwrap();
+    assert!(rep.is_ok(), "subdiv GLB errors: {:?}", rep.errors);
+}
+
+#[test]
+fn universal_shear_taper_crep_and_beveled_convex_hull() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+# 1. Universal shear= and taper=
+box @slanted steel_mid 0,0,0 1,2,1 a=b shear=0.5:y:z
+cyl @tapered brass_gold 2.2,0,0 0.5,1.5 a=b seg=12 taper=0.4:y
+
+# 2. Curve-repeat (crep=) along a 3D Catmull-Rom arc
+box @stud iron_dark 0,0,2 0.12,0.12,0.22 crep=6:-1:0:0,0:0.8:0.4,1:0:0.8:align=1
+
+# 3. Watertight beveled 3D convex hull + convex physics collider hull
+hull @boulder stone_mid -2.5,0,0 bev=0.06 wn=1
+  box 0,0.4,0 1.4,0.8,1.2
+  box 0.2,1.3,-0.1 0.8,0.6,0.7
+  pt 0.1,1.9,0.05
+end
+
+col boulder-convcolonly
+  hull -2.5,0,0
+    box 0,0.4,0 1.4,0.8,1.2
+    box 0.2,1.3,-0.1 0.8,0.6,0.7
+    pt 0.1,1.9,0.05
+  end
+end
+"#;
+    let parsed = compile_model(src, "deform_hull_kit", &pal).unwrap();
+
+    // Verify shear=0.5:y:z on 2m tall box shifted max Z from +0.5 to +1.5 while min Z stayed -0.5!
+    let slanted_bb = parsed.mesh.part_bounds.get("slanted").unwrap();
+    assert!((slanted_bb.min.z - (-0.5)).abs() < 1e-3, "sheared base Z drifted: {}", slanted_bb.min.z);
+    assert!((slanted_bb.max.z - 1.5).abs() < 1e-3, "sheared top Z expected 1.5, got {}", slanted_bb.max.z);
+
+    // Verify collider hull was exported as a separate collider node
+    assert_eq!(parsed.mesh.colliders.len(), 1);
+    assert_eq!(parsed.mesh.colliders[0].name, "boulder-convcolonly");
+    assert!(!parsed.mesh.colliders[0].tris.is_empty());
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "deform_hull_kit", None).unwrap();
+    let rep = validate_glb_bytes(&glb).unwrap();
+    assert!(rep.is_ok(), "deform/crep/hull GLB errors: {:?}", rep.errors);
+
+    let mut opts = RenderOptions::default();
+    opts.width = 240;
+    opts.height = 180;
+    opts.show_colliders = true;
+    assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
 }

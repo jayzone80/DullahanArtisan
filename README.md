@@ -27,17 +27,17 @@ python3 -m http.server 8765 --directory docs/demo
 ## Showcase (100% Compiled from Plaintext DSL)
 
 ### 3D Game Assets (`.mdl` → `.glb` / `.gltf`)
-All showcase packs below share a single **2.9 KB** 3-map PBR palette atlas ([`examples/palette.pal`](examples/palette.pal)) and pass strict glTF 2.0 binary & outward-normal validation:
+Every showcase pack below compiles from plaintext `.mdl` + `.pal` into validated glTF 2.0 / GLB with outward-normal verification (the five packs share [`examples/palette.pal`](examples/palette.pal), while the Cyberpunk Street Diorama uses its own HDR-emissive [`examples/cyberpunk_palette.pal`](examples/cyberpunk_palette.pal)):
 
 | Off-Road 4×4 Vehicle (2 draws, translucent interior) | Red Fox on Carved Stones (1 draw, SDF metaballs + BSP CSG) |
 | :---: | :---: |
 | ![Off-Road 4x4](docs/showcase/offroad_4x4.png) | ![Red Fox on Carved Stones](docs/showcase/fox_on_stones.png) |
 | [`offroad_4x4.mdl`](examples/models/offroad_4x4.mdl) | [`fox_on_stones.mdl`](examples/models/fox_on_stones.mdl) |
 
-| Machinist's Workbench & Tools (`wn=1` bevels, CSG, 2 child nodes) | Face-Weighted Normals (`sm=0` vs `sm=1` vs `wn=1`) |
+| Machinist's Workbench & Tools (`wn=1` bevels, CSG, 2 child nodes) | Cyberpunk Street Diorama (HDR neon, `pri` holes, `skin`, `sweep`, `subdiv`, `hull`, `crep`) |
 | :---: | :---: |
-| ![Machinist Workbench and Tools](docs/showcase/workbench_tools.png) | ![Face-Weighted Normals Comparison](docs/showcase/weighted_normals_compare.png) |
-| [`workbench_tools.mdl`](examples/models/workbench_tools.mdl) | Single-segment `bev=` + `wn=1` (zero normal maps) |
+| ![Machinist Workbench and Tools](docs/showcase/workbench_tools.png) | ![Cyberpunk Street Diorama](docs/showcase/cyberpunk_street.png) |
+| [`workbench_tools.mdl`](examples/models/workbench_tools.mdl) | [`cyberpunk_street.mdl`](examples/models/cyberpunk_street.mdl) + [`cyberpunk_palette.pal`](examples/cyberpunk_palette.pal) |
 
 | Modular Dungeon Kit (6 snap tiles, 1 draw call) | Weapon & Pickup Props (1 draw call) |
 | :---: | :---: |
@@ -117,7 +117,7 @@ Bind baked `.tex` recipes or pre-baked PNG sets directly inside `.mdl` (`tex`, n
 ## Why Dullahan Artisan?
 
 - **Headless & Instant**: Single **~1.7 MB** static binary compiled from zero-dependency Rust (`std` only) — builds and runs natively on **Linux, macOS, and Windows** with millisecond startup.
-- **Built for LLMs (No MCP Required)**: Compact line-oriented syntax with short opcodes, `$var` math expressions, semantic material/voice names, `@id` part tags (`--focus <id>` zoom inspection), shared 3D/audio kits (`use ../kit.mdl` / `use ../kit.kit`), CLI colorway overrides (`--ov old:new`), and `def`/`use`/`m=`/`rep=`/`rad=` composition — easy to read, diff, and patch directly via standard shell & file tools.
+- **Built for LLMs (No MCP Required)**: Compact line-oriented syntax with short opcodes, `$var` math expressions, semantic material/voice names, `@id` part tags (`--focus <id>` zoom inspection), spline curves (`curve=catmull|chaikin|bezier` with `!` corner pins), 2D holes & multi-segment bevels on `pri`, arbitrary profile `sweep` & multi-station `skin` lofts, Catmull-Clark `subdiv=` with `crease=mat|<deg>`, 3D convex `hull`, universal `shear=`/`taper=`/`bend=`/`twist=` deformers, shared 3D/audio kits (`use ../kit.mdl` / `use ../kit.kit`), CLI colorway overrides (`--ov old:new`), and `def`/`use`/`m=`/`rep=`/`rad=`/`crep=` composition — easy to read, diff, and patch directly via standard shell & file tools.
 - **Game-Engine Friendly**: Every opaque 3D model batches matte, metallic, and HDR emissive surfaces (`#hex*strength` → `KHR_materials_emissive_strength`) into **1 single PBR draw call** using standard glTF 2.0 / Godot 4 / UE5 / Unity `BaseColor` + `ORM` + `Emissive` atlases (embed by default or share externally via `--ext-pal`), supports **Face-Weighted Normals (`wn=1`)** for razor-sharp 1-segment bevel specular highlights with zero normal maps, **post-CSG coplanar face simplification**, **native glTF 2.0 skeletal skinning (`skel`), 2-bone & FABRIK IK, keyframe animations with `extras.events`, and named blend shapes / morph targets (`morph`)**, nested **animated child nodes** (`node <name> x,y,z ... end` with local pivots), mesh-less **attachment sockets** (`socket <name> x,y,z [r=...] [bone=...] [m=x]` with `--sockets` crosshair QA), separate **collider nodes** (`col <name> ... end` for Godot `-colonly`/`-convcolonly` and Unreal `UBX_`/`UCX_`), double-sided foliage (`tri ds=1`, curved `rib`), and transparent edge alpha-bleed on SVG UI exports.
 - **Closed-Loop QA Built In**:
   - **3D & Animation**: Multi-threaded 2×2 SSAA PBR software renderer with backface culling, PCF shadows, 2×2 turnarounds with grid/axis HUD, `--focus <id>` close-ups, `--bones` 4-view X-ray rig overlays, `--paths` 4-view motion-arc plots, `--anim-sheet` thumbnail strips with event badges, `--morph` expression previews, and strict GLB/glTF validator (checking outward normals, skin weights, morph targets, and animation channels).
@@ -175,6 +175,7 @@ artisan pal examples/palette.pal -o out/palette --sheet out/palette_sheet.png
 artisan mesh examples/models/offroad_4x4.mdl -o out/offroad_4x4.glb --render out/offroad_4x4.png --turn out/offroad_4x4_turn.png --yaw 35 --pitch 20
 artisan mesh examples/models/fox_on_stones.mdl -o out/fox_on_stones.glb --render out/fox_on_stones.png --turn out/fox_on_stones_turn.png --yaw 32 --pitch 18
 artisan mesh examples/models/workbench_tools.mdl -o out/workbench_tools.glb --ov red_paint:slate_blue --render out/workbench_blue.png --yaw 24 --pitch 24
+artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --render out/cyberpunk_street.png --sockets --yaw 34 --pitch 20 --bg 141929
 artisan mesh examples/models/modular_dungeon_kit.mdl -o out/modular_dungeon_kit.glb --render out/dungeon.png --turn out/dungeon_turn.png --yaw 28 --pitch 26
 artisan mesh examples/models/props_shotgun_medkit.mdl --focus medkit --render out/medkit_zoom.png
 
