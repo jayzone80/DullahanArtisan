@@ -5,8 +5,8 @@ use crate::common::expr::ExprEnv;
 use crate::common::math::{Aabb, Mat4, Vec2, Vec3};
 use crate::common::png::decode_png;
 use crate::mesh::anim::{AnimAction, AnimEvent, AnimKeyframe, InterpMode};
-use crate::mesh::csg::{apply_csg, CsgOp};
-use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, TexMaterial};
+use crate::mesh::csg::{apply_csg, simplify_coplanar_mesh, CsgOp};
+use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, Socket, TexMaterial};
 use crate::mesh::morph::{build_morph_target, MorphKeyframe, MorphOp};
 use crate::mesh::palette::{Palette, ResolvedMat};
 use crate::mesh::primitives::{
@@ -355,6 +355,7 @@ pub fn compile_model_with_dir(
 
     let mut bones: Vec<Bone> = Vec::new();
     let mut bone_map: HashMap<String, u16> = HashMap::new();
+    let mut skel_sockets: Vec<Socket> = Vec::new();
     for sbody in &skel_blocks {
         for bl in sbody {
             let bop = bl.tokens[0].to_ascii_lowercase();
@@ -362,9 +363,75 @@ pub fn compile_model_with_dir(
                 parse_var_line(&bl.tokens, &mut env, bl.lineno)?;
                 continue;
             }
+            if bop == "socket" || bop == "sock" {
+                if bl.tokens.len() < 3 {
+                    return Err(format!(
+                        "line {}: socket inside skel requires <name> [parent_bone|-] <x,y,z> [r=rx,ry,rz] [m=x|y|z|xz]",
+                        bl.lineno
+                    ));
+                }
+                let sname = bl.tokens[1].strip_prefix('@').unwrap_or(&bl.tokens[1]).to_string();
+                let mut pos_args = Vec::new();
+                let mut flag_tokens = Vec::new();
+                for tok in &bl.tokens[2..] {
+                    if is_flag_token(tok) {
+                        flag_tokens.push(tok.clone());
+                    } else {
+                        pos_args.push(tok.clone());
+                    }
+                }
+                let flags = parse_flags(&flag_tokens, &env, bl.lineno)?;
+                let (parent_bone, pos_str) = if pos_args.len() >= 2 && !pos_args[0].contains(',') {
+                    let pt = pos_args[0].strip_prefix('@').unwrap_or(&pos_args[0]);
+                    let pb = if pt == "-" || pt.eq_ignore_ascii_case("none") || pt.eq_ignore_ascii_case("root") {
+                        None
+                    } else {
+                        if !bone_map.contains_key(pt) {
+                            return Err(format!(
+                                "line {}: socket '{}' references unknown parent bone '{}'",
+                                bl.lineno, sname, pt
+                            ));
+                        }
+                        Some(pt.to_string())
+                    };
+                    (pb, Some(pos_args[1].as_str()))
+                } else {
+                    let pb = if let Some(ref b) = flags.bone {
+                        if !bone_map.contains_key(b) {
+                            return Err(format!(
+                                "line {}: socket '{}' references unknown parent bone '{}'",
+                                bl.lineno, sname, b
+                            ));
+                        }
+                        Some(b.clone())
+                    } else {
+                        None
+                    };
+                    (pb, pos_args.first().map(|s| s.as_str()))
+                };
+                let pos = if let Some(ps) = pos_str {
+                    let v = env.eval_list_f32(ps).map_err(|e| format!("line {}: {e}", bl.lineno))?;
+                    if v.len() != 3 {
+                        return Err(format!("line {}: socket position expects x,y,z", bl.lineno));
+                    }
+                    Vec3::new(v[0], v[1], v[2])
+                } else {
+                    Vec3::ZERO
+                };
+                emit_mirrored_sockets(
+                    &mut skel_sockets,
+                    &sname,
+                    pos,
+                    flags.rot,
+                    parent_bone,
+                    &flags.mirror,
+                    &bone_map,
+                );
+                continue;
+            }
             if bop != "bone" && bop != "jnt" && bop != "joint" {
                 return Err(format!(
-                    "line {}: unknown statement '{}' inside skel block (use bone)",
+                    "line {}: unknown statement '{}' inside skel block (use bone or socket)",
                     bl.lineno, bl.tokens[0]
                 ));
             }
@@ -552,6 +619,10 @@ pub fn compile_model_with_dir(
     let mut final_env = ctx.env;
     mesh.bones = bones;
     mesh.textures = textures;
+    if !skel_sockets.is_empty() {
+        skel_sockets.extend(mesh.sockets);
+        mesh.sockets = skel_sockets;
+    }
 
     // Evaluate `morph <name> [w=0] ... end` blend shapes against the compiled root mesh!
     for (hdr, mbody) in &morph_blocks {
@@ -1110,6 +1181,54 @@ impl<'a> EvalCtx<'a> {
                 continue;
             }
 
+            if op == "socket" || op == "sock" {
+                if line.tokens.len() < 2 {
+                    return Err(format!(
+                        "line {lineno}: 'socket' requires <name> <x,y,z> [r=rx,ry,rz] [bone=<bone>] [m=x|y|z|xz]"
+                    ));
+                }
+                let sname = line.tokens[1]
+                    .strip_prefix('@')
+                    .unwrap_or(&line.tokens[1])
+                    .to_string();
+                let mut pos_args = Vec::new();
+                let mut flag_tokens = Vec::new();
+                for tok in &line.tokens[2..] {
+                    if is_flag_token(tok) {
+                        flag_tokens.push(tok.clone());
+                    } else {
+                        pos_args.push(tok.clone());
+                    }
+                }
+                let flags = parse_flags(&flag_tokens, &self.env, lineno)?;
+                let pos = if let Some(ps) = pos_args.first() {
+                    self.parse_vec3(ps, lineno)?
+                } else {
+                    Vec3::ZERO
+                };
+                let parent_bone = if let Some(ref b) = flags.bone {
+                    if !self.bone_map.contains_key(b) {
+                        return Err(format!(
+                            "line {lineno}: socket '{sname}' references unknown bone '{b}' (define it inside `skel ... end`)"
+                        ));
+                    }
+                    Some(b.clone())
+                } else {
+                    None
+                };
+                emit_mirrored_sockets(
+                    &mut out.sockets,
+                    &sname,
+                    pos,
+                    flags.rot,
+                    parent_bone,
+                    &flags.mirror,
+                    self.bone_map,
+                );
+                i += 1;
+                continue;
+            }
+
             if op == "node" {
                 let (body, next_i) = collect_block(lines, i + 1, lineno, "node")?;
                 if line.tokens.len() < 2 {
@@ -1133,9 +1252,9 @@ impl<'a> EvalCtx<'a> {
                     child_mesh.translate(anchor_shift);
                 }
 
-                // Helper to register one ChildNodeMesh (supports nested children & pure pivot nodes)
+                // Helper to register one ChildNodeMesh (supports nested children, sockets & pure pivot nodes)
                 let mut push_node = |n_name: String, n_pos: Vec3, n_rot: Vec3, n_scale: Vec3, local_m: &Mesh| {
-                    if local_m.tris.is_empty() && local_m.nodes.is_empty() {
+                    if local_m.tris.is_empty() && local_m.nodes.is_empty() && local_m.sockets.is_empty() {
                         return;
                     }
                     let xform = Mat4::from_trs(n_pos, n_rot, n_scale);
@@ -1192,6 +1311,7 @@ impl<'a> EvalCtx<'a> {
                         scale: n_scale,
                         tris: local_m.tris.clone(),
                         children: local_m.nodes.clone(),
+                        sockets: local_m.sockets.clone(),
                     });
                 };
 
@@ -1202,19 +1322,33 @@ impl<'a> EvalCtx<'a> {
                     let mut m_pos = pos;
                     let mut m_scale = Vec3::ONE;
                     let mut suffix = String::new();
+                    let (mut fx, mut fy, mut fz) = (false, false, false);
                     for (bit, &axis) in flags.mirror.iter().enumerate() {
                         if (mask & (1 << bit)) != 0 {
                             suffix.push(axis);
                             match axis {
-                                'x' => { m_pos.x = -m_pos.x; m_scale.x = -1.0; }
-                                'y' => { m_pos.y = -m_pos.y; m_scale.y = -1.0; }
-                                _ => { m_pos.z = -m_pos.z; m_scale.z = -1.0; }
+                                'x' => { m_pos.x = -m_pos.x; m_scale.x = -1.0; fx = true; }
+                                'y' => { m_pos.y = -m_pos.y; m_scale.y = -1.0; fy = true; }
+                                _ => { m_pos.z = -m_pos.z; m_scale.z = -1.0; fz = true; }
                             }
                         }
                     }
                     let mut mirrored = Mesh::new();
                     let local_mat = Mat4::scale(m_scale).mul(Mat4::from_trs(Vec3::ZERO, flags.rot, flags.scale));
                     mirrored.append_transformed(&child_mesh, local_mat, None);
+                    // Cleanly rename & orient mirrored sockets inside mirrored child nodes
+                    mirrored.sockets.clear();
+                    for s in &child_mesh.sockets {
+                        let mp = local_mat.transform_point(s.position);
+                        let mr = mirror_euler_xyz(s.rotation_deg, m_scale);
+                        mirrored.sockets.push(Socket {
+                            name: mirror_socket_name(&s.name, fx, fy, fz),
+                            position: mp,
+                            rotation_deg: mr,
+                            bone: s.bone.clone(),
+                            world_axes: None,
+                        });
+                    }
                     push_node(format!("{node_name}_m{suffix}"), m_pos, Vec3::ZERO, Vec3::ONE, &mirrored);
                 }
 
@@ -1255,7 +1389,12 @@ impl<'a> EvalCtx<'a> {
                 let (tag, pos, grp_mat, flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let child_mat = grp_mat.as_deref().or(inherited_mat);
-                let mut child_mesh = self.eval_csg_block(&body, child_mat, overrides, depth + 1)?;
+                let simplify = self.opt_bool(&flags, "simplify", true);
+                let weld = self
+                    .opt_f32(&flags, "weld", 1e-4, lineno)?
+                    .clamp(1e-6, 1e-2);
+                let mut child_mesh =
+                    self.eval_csg_block(&body, child_mat, overrides, depth + 1, simplify, weld)?;
                 apply_deformers(&mut child_mesh, &flags);
                 let anchor_shift = compute_anchor_shift(
                     &child_mesh,
@@ -1354,6 +1493,8 @@ impl<'a> EvalCtx<'a> {
         inherited_mat: Option<&str>,
         overrides: &HashMap<String, String>,
         depth: usize,
+        simplify: bool,
+        weld: f32,
     ) -> Result<Mesh, String> {
         let mut acc = Mesh::new();
         let mut i = 0usize;
@@ -1436,6 +1577,9 @@ impl<'a> EvalCtx<'a> {
                 acc = operand;
             } else {
                 acc = apply_csg(&acc, &operand, csg_op);
+                if simplify {
+                    acc = simplify_coplanar_mesh(&acc, weld);
+                }
             }
         }
         Ok(acc)
@@ -2459,6 +2603,102 @@ impl<'a> EvalCtx<'a> {
     }
 }
 
+fn has_lr_token(name: &str) -> bool {
+    name.ends_with("_L")
+        || name.ends_with("_R")
+        || name.ends_with("_l")
+        || name.ends_with("_r")
+        || name.ends_with(".L")
+        || name.ends_with(".R")
+        || name.contains("Left")
+        || name.contains("Right")
+}
+
+fn mirror_socket_name(name: &str, flip_x: bool, flip_y: bool, flip_z: bool) -> String {
+    if flip_x && !flip_y && !flip_z {
+        return mirror_bone_name(name);
+    }
+    let mut base = if flip_x && has_lr_token(name) {
+        mirror_bone_name(name)
+    } else {
+        name.to_string()
+    };
+    let mut suffix = String::new();
+    if flip_x && !has_lr_token(name) {
+        suffix.push('x');
+    }
+    if flip_y {
+        suffix.push('y');
+    }
+    if flip_z {
+        suffix.push('z');
+    }
+    if !suffix.is_empty() {
+        base.push_str("_m");
+        base.push_str(&suffix);
+    }
+    base
+}
+
+fn mirror_euler_xyz(rot: Vec3, ms: Vec3) -> Vec3 {
+    Vec3::new(
+        if ms.y * ms.z < 0.0 { -rot.x } else { rot.x },
+        if ms.x * ms.z < 0.0 { -rot.y } else { rot.y },
+        if ms.x * ms.y < 0.0 { -rot.z } else { rot.z },
+    )
+}
+
+fn emit_mirrored_sockets(
+    out: &mut Vec<Socket>,
+    name: &str,
+    pos: Vec3,
+    rot_deg: Vec3,
+    parent_bone: Option<String>,
+    mirror_axes: &[char],
+    bone_map: &HashMap<String, u16>,
+) {
+    out.push(Socket {
+        name: name.to_string(),
+        position: pos,
+        rotation_deg: rot_deg,
+        bone: parent_bone.clone(),
+        world_axes: None,
+    });
+    let m_count = 1usize << mirror_axes.len();
+    for mask in 1..m_count {
+        let mut ms = Vec3::ONE;
+        let (mut fx, mut fy, mut fz) = (false, false, false);
+        for (bit, &axis) in mirror_axes.iter().enumerate() {
+            if (mask & (1 << bit)) != 0 {
+                match axis {
+                    'x' => { ms.x = -1.0; fx = true; }
+                    'y' => { ms.y = -1.0; fy = true; }
+                    _ => { ms.z = -1.0; fz = true; }
+                }
+            }
+        }
+        let m_bone = if fx {
+            parent_bone.as_ref().map(|b| {
+                let mb = mirror_bone_name(b);
+                if bone_map.contains_key(&mb) {
+                    mb
+                } else {
+                    b.clone()
+                }
+            })
+        } else {
+            parent_bone.clone()
+        };
+        out.push(Socket {
+            name: mirror_socket_name(name, fx, fy, fz),
+            position: Vec3::new(pos.x * ms.x, pos.y * ms.y, pos.z * ms.z),
+            rotation_deg: mirror_euler_xyz(rot_deg, ms),
+            bone: m_bone,
+            world_axes: None,
+        });
+    }
+}
+
 fn apply_deformers(mesh: &mut Mesh, flags: &CommonFlags) {
     let smooth_any = flags.smooth || flags.weighted_normals.is_some();
     if let Some(ref tw) = flags.twist {
@@ -2553,6 +2793,7 @@ fn emit_instanced(
     for (mm, flip_x) in &mirror_mats {
         for inst in &instances {
             let start_len = out.tris.len();
+            let start_socks = out.sockets.len();
             out.append_transformed(local, mm.mul(*inst), tag);
             for t in &mut out.tris[start_len..] {
                 if let Some(eb) = explicit_bone {
@@ -2565,6 +2806,17 @@ fn emit_instanced(
                             if let Some(&mbi) = bone_map.get(&mir_name) {
                                 t.rigid_bone = Some(mbi);
                             }
+                        }
+                    }
+                }
+            }
+            if *flip_x {
+                for s in &mut out.sockets[start_socks..] {
+                    s.name = mirror_bone_name(&s.name);
+                    if let Some(ref b) = s.bone {
+                        let mb = mirror_bone_name(b);
+                        if bone_map.contains_key(&mb) {
+                            s.bone = Some(mb);
                         }
                     }
                 }

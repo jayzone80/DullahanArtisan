@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::common::math::{Aabb, Mat4, Vec3};
-use crate::mesh::geom::{ChildNodeMesh, Mesh};
+use crate::mesh::geom::{ChildNodeMesh, Mesh, Socket};
 use crate::mesh::morph::{apply_morph_targets, evaluate_morph_weights, MorphKeyframe};
 use crate::mesh::skel::{
     apply_lbs_skinning, compute_auto_skinning, evaluate_skeleton_pose, IkKeyframe,
@@ -275,7 +275,7 @@ pub fn evaluate_pose(
     };
 
     // 2. Apply skeletal LBS skinning if rigged
-    let (root_tris, mut pivots, posed_bones) = if !mesh.bones.is_empty() {
+    let (root_tris, mut pivots, posed_bones, skel_pose_opt) = if !mesh.bones.is_empty() {
         let pose = evaluate_skeleton_pose(&mesh.bones, action, t);
         let mut bpts = HashMap::new();
         for (bi, b) in mesh.bones.iter().enumerate() {
@@ -301,15 +301,55 @@ pub fn evaluate_pose(
                 nb
             })
             .collect();
-        (skinned, bpts, pb)
+        (skinned, bpts, pb, Some(pose))
     } else {
-        (morphed_tris, HashMap::new(), Vec::new())
+        (morphed_tris, HashMap::new(), Vec::new(), None)
     };
+    let mut posed_sockets: Vec<Socket> = Vec::with_capacity(mesh.sockets.len());
+    for s in &mesh.sockets {
+        if let (Some(ref bname), Some(ref spose)) = (&s.bone, &skel_pose_opt) {
+            if let Some(bi) = mesh.bones.iter().position(|b| b.name == *bname) {
+                let bone_m = spose.world_mats[bi].mul(Mat4::translation(-mesh.bones[bi].head));
+                let [bx, by, bz] = s.basis_axes();
+                let wp = bone_m.transform_point(s.position);
+                pivots.insert(s.name.clone(), wp);
+                posed_sockets.push(Socket {
+                    name: s.name.clone(),
+                    position: wp,
+                    rotation_deg: s.rotation_deg,
+                    bone: s.bone.clone(),
+                    world_axes: Some([
+                        bone_m.transform_normal(bx).normalized(),
+                        bone_m.transform_normal(by).normalized(),
+                        bone_m.transform_normal(bz).normalized(),
+                    ]),
+                });
+                continue;
+            }
+        }
+        let (pos, rot) = if let Some(tr) = tracks.get(&s.name) {
+            (
+                eval_vec3_track(&tr.pos, t, s.position),
+                eval_vec3_track(&tr.rot, t, s.rotation_deg),
+            )
+        } else {
+            (s.position, s.rotation_deg)
+        };
+        pivots.insert(s.name.clone(), pos);
+        posed_sockets.push(Socket {
+            name: s.name.clone(),
+            position: pos,
+            rotation_deg: rot,
+            bone: s.bone.clone(),
+            world_axes: None,
+        });
+    }
     let mut out = Mesh {
         tris: root_tris,
         part_bounds: mesh.part_bounds.clone(),
         colliders: Vec::new(),
         nodes: Vec::new(),
+        sockets: posed_sockets,
         actions: Vec::new(),
         bones: posed_bones,
         morphs: Vec::new(),
@@ -360,6 +400,22 @@ fn eval_node_recursive(
             ..Mesh::default()
         };
         out.append_transformed(&sub, world_mat, Some(&node.name));
+    }
+    for s in &node.sockets {
+        let [bx, by, bz] = s.basis_axes();
+        let wp = world_mat.transform_point(s.position);
+        pivots.insert(s.name.clone(), wp);
+        out.sockets.push(Socket {
+            name: s.name.clone(),
+            position: wp,
+            rotation_deg: s.rotation_deg,
+            bone: s.bone.clone(),
+            world_axes: Some([
+                world_mat.transform_normal(bx).normalized(),
+                world_mat.transform_normal(by).normalized(),
+                world_mat.transform_normal(bz).normalized(),
+            ]),
+        });
     }
     for ch in &node.children {
         eval_node_recursive(ch, world_mat, tracks, t, out, pivots);

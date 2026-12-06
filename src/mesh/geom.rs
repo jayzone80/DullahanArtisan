@@ -176,6 +176,33 @@ pub struct ColliderMesh {
 }
 
 #[derive(Debug, Clone)]
+pub struct Socket {
+    pub name: String,
+    /// Position in parent space (world space for root/bone sockets, local space for `node` sockets).
+    pub position: Vec3,
+    /// Euler XYZ rotation in degrees.
+    pub rotation_deg: Vec3,
+    /// Optional parent bone name (`Some(b)` -> child of joint node `b`, local translation = `position - bone.head`).
+    pub bone: Option<String>,
+    /// Optional pre-composed world orientation basis `[+X, +Y, +Z]` populated during flattening/posing.
+    pub world_axes: Option<[Vec3; 3]>,
+}
+
+impl Socket {
+    pub fn basis_axes(&self) -> [Vec3; 3] {
+        if let Some(ax) = self.world_axes {
+            return ax;
+        }
+        let rot = Mat4::from_trs(Vec3::ZERO, self.rotation_deg, Vec3::ONE);
+        [
+            rot.transform_normal(Vec3::X).normalized(),
+            rot.transform_normal(Vec3::Y).normalized(),
+            rot.transform_normal(Vec3::Z).normalized(),
+        ]
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ChildNodeMesh {
     pub name: String,
     pub translation: Vec3,
@@ -183,6 +210,7 @@ pub struct ChildNodeMesh {
     pub scale: Vec3,
     pub tris: Vec<Triangle>,
     pub children: Vec<ChildNodeMesh>,
+    pub sockets: Vec<Socket>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -194,6 +222,8 @@ pub struct Mesh {
     pub colliders: Vec<ColliderMesh>,
     /// Optional named visual child nodes with local pivots for animated sub-parts (e.g. `LeverPivot`, `TargetMast`).
     pub nodes: Vec<ChildNodeMesh>,
+    /// Optional empty transform-only attachment sockets exported as mesh-less glTF child nodes.
+    pub sockets: Vec<Socket>,
     /// Optional keyframe animation actions (`anim`/`action` blocks) exported to glTF 2.0 `animations`.
     pub actions: Vec<AnimAction>,
     /// Optional skeletal rig bones (`skel ... end`) exported to glTF 2.0 `skins`.
@@ -344,6 +374,14 @@ impl Mesh {
         self.nodes.iter().map(count_n).sum()
     }
 
+    /// Total attachment socket count across root, bones, and nested child nodes.
+    pub fn total_socket_count(&self) -> usize {
+        fn count_s(n: &ChildNodeMesh) -> usize {
+            n.sockets.len() + n.children.iter().map(count_s).sum::<usize>()
+        }
+        self.sockets.len() + self.nodes.iter().map(count_s).sum::<usize>()
+    }
+
     /// Flatten root geometry + default morph weights + all transformed visual child nodes (for software rendering).
     pub fn flattened_visual(&self) -> Mesh {
         let base_tris = if self.morphs.is_empty() {
@@ -362,6 +400,7 @@ impl Mesh {
             part_bounds: self.part_bounds.clone(),
             colliders: self.colliders.clone(),
             nodes: Vec::new(),
+            sockets: self.sockets.clone(),
             actions: Vec::new(),
             bones: self.bones.clone(),
             morphs: Vec::new(),
@@ -376,6 +415,19 @@ impl Mesh {
                     ..Mesh::default()
                 };
                 out.append_transformed(&sub, mat, Some(&node.name));
+            }
+            for s in &node.sockets {
+                let [bx, by, bz] = s.basis_axes();
+                let wx = mat.transform_normal(bx).normalized();
+                let wy = mat.transform_normal(by).normalized();
+                let wz = mat.transform_normal(bz).normalized();
+                out.sockets.push(Socket {
+                    name: s.name.clone(),
+                    position: mat.transform_point(s.position),
+                    rotation_deg: s.rotation_deg,
+                    bone: s.bone.clone(),
+                    world_axes: Some([wx, wy, wz]),
+                });
             }
             for ch in &node.children {
                 append_node(ch, mat, out);
@@ -392,6 +444,9 @@ impl Mesh {
             t.a = t.a + delta;
             t.b = t.b + delta;
             t.c = t.c + delta;
+        }
+        for s in &mut self.sockets {
+            s.position = s.position + delta;
         }
     }
 
@@ -833,6 +888,20 @@ impl Mesh {
                 .entry(sub_id.clone())
                 .and_modify(|e| e.expand_aabb(&xbb))
                 .or_insert(xbb);
+        }
+        // Propagate sockets from grouped/template sub-meshes
+        for s in &src.sockets {
+            let [bx, by, bz] = s.basis_axes();
+            let wx = mat.transform_normal(bx).normalized();
+            let wy = mat.transform_normal(by).normalized();
+            let wz = mat.transform_normal(bz).normalized();
+            self.sockets.push(Socket {
+                name: s.name.clone(),
+                position: mat.transform_point(s.position),
+                rotation_deg: s.rotation_deg,
+                bone: s.bone.clone(),
+                world_axes: Some([wx, wy, wz]),
+            });
         }
     }
 }

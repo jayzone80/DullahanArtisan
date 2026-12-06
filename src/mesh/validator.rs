@@ -160,6 +160,7 @@ fn validate_parsed(
 
     // Track which materials are clamped palette atlases vs repeating PBR texture sets
     let mut mat_is_palette: Vec<bool> = Vec::new();
+    let mut used_emissive_strength_ext = false;
     if let Some(mats) = root.get("materials").and_then(|v| v.as_arr()) {
         for (i, m) in mats.iter().enumerate() {
             let is_pal = m
@@ -183,6 +184,34 @@ fn validate_parsed(
                     rep.errors.push(format!("material[{i}] missing emissiveTexture"));
                 }
             }
+            if let Some(es_ext) = m
+                .get("extensions")
+                .and_then(|e| e.get("KHR_materials_emissive_strength"))
+            {
+                used_emissive_strength_ext = true;
+                match es_ext.get("emissiveStrength").and_then(|v| v.as_f64()) {
+                    Some(v) if v.is_finite() && v >= 0.0 => {}
+                    _ => rep.errors.push(format!(
+                        "material[{i}] KHR_materials_emissive_strength has invalid emissiveStrength"
+                    )),
+                }
+            }
+        }
+    }
+    if used_emissive_strength_ext {
+        let declared = root
+            .get("extensionsUsed")
+            .and_then(|v| v.as_arr())
+            .map(|arr| {
+                arr.iter()
+                    .any(|e| e.as_str() == Some("KHR_materials_emissive_strength"))
+            })
+            .unwrap_or(false);
+        if !declared {
+            rep.errors.push(
+                "KHR_materials_emissive_strength used on material but missing from extensionsUsed"
+                    .into(),
+            );
         }
     }
 

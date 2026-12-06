@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::common::font::Canvas;
-use crate::common::math::{parse_hex_rgba, Vec2};
+use crate::common::math::{linear_to_srgb, parse_hex_rgba, srgb_to_linear, Vec2};
 use crate::common::png::{encode_rgb, encode_rgba};
 
 #[derive(Debug, Clone)]
@@ -14,7 +14,8 @@ pub struct Swatch {
     pub roughness: f32,     // 0..1
     pub metallic: f32,      // 0..1
     pub ao: f32,            // 0..1
-    pub emissive: [u8; 3],  // RGB sRGB
+    pub emissive: [u8; 3],  // RGB sRGB (base unscaled emissive color)
+    pub emissive_strength: f32, // Linear HDR emissive multiplier (default 1.0)
     pub uv: Vec2,           // exact pixel center UV
 }
 
@@ -25,7 +26,8 @@ impl Swatch {
     }
     #[inline]
     pub fn is_emissive(&self) -> bool {
-        self.emissive[0] > 0 || self.emissive[1] > 0 || self.emissive[2] > 0
+        (self.emissive[0] > 0 || self.emissive[1] > 0 || self.emissive[2] > 0)
+            && self.emissive_strength > 0.0
     }
 }
 
@@ -62,6 +64,7 @@ impl Palette {
         let mut rows = 8u32;
         let mut tile_px = 16u32;
         let mut bg = [0x1Eu8, 0x1E, 0x22, 255];
+        let mut default_emit_strength = 1.0f32;
         let mut saw_header = false;
 
         let mut swatches: Vec<Swatch> = Vec::new();
@@ -92,6 +95,11 @@ impl Palette {
                     if let Some(hex) = tok.strip_prefix("bg=") {
                         bg = parse_hex_rgba(hex)
                             .map_err(|e| format!("palette line {lineno}: {e}"))?;
+                    } else if let Some(v) = tok
+                        .strip_prefix("emit_strength=")
+                        .or_else(|| tok.strip_prefix("es="))
+                    {
+                        default_emit_strength = parse_nonneg(v, lineno, "emit_strength")?;
                     } else if let Ok(t2) = tok.parse::<u32>() {
                         tile_px = t2.max(1);
                     } else {
@@ -119,7 +127,7 @@ impl Palette {
 
             if tokens.len() < 2 {
                 return Err(format!(
-                    "palette line {lineno}: expected '<name> <#hex> [rough] [metal] [emissive] [ao] [at=c,r]'"
+                    "palette line {lineno}: expected '<name> <#hex> [rough] [metal] [emissive[*strength]] [ao] [at=c,r]'"
                 ));
             }
             let name = tokens[0].to_string();
@@ -133,6 +141,8 @@ impl Palette {
             let mut roughness = 0.88f32;
             let mut metallic = 0.0f32;
             let mut emissive = [0u8, 0, 0];
+            let mut inline_emit_strength: Option<f32> = None;
+            let mut explicit_emit_strength: Option<f32> = None;
             let mut ao = 1.0f32;
             let mut explicit_cell: Option<(u32, u32)> = None;
 
@@ -155,14 +165,25 @@ impl Palette {
                 } else if let Some(v) = tok.strip_prefix("m=") {
                     metallic = parse_unit(v, lineno, "metallic")?;
                 } else if let Some(v) = tok.strip_prefix("e=") {
-                    emissive = parse_emissive(v, basecolor, lineno)?;
+                    let (rgb, st) = parse_emissive(v, basecolor, lineno)?;
+                    emissive = rgb;
+                    inline_emit_strength = st;
+                } else if let Some(v) = tok
+                    .strip_prefix("emit_strength=")
+                    .or_else(|| tok.strip_prefix("es="))
+                {
+                    explicit_emit_strength = Some(parse_nonneg(v, lineno, "emit_strength")?);
                 } else if let Some(v) = tok.strip_prefix("ao=") {
                     ao = parse_unit(v, lineno, "ao")?;
                 } else {
                     match pos_idx {
                         0 => roughness = parse_unit(tok, lineno, "roughness")?,
                         1 => metallic = parse_unit(tok, lineno, "metallic")?,
-                        2 => emissive = parse_emissive(tok, basecolor, lineno)?,
+                        2 => {
+                            let (rgb, st) = parse_emissive(tok, basecolor, lineno)?;
+                            emissive = rgb;
+                            inline_emit_strength = st;
+                        }
                         3 => ao = parse_unit(tok, lineno, "ao")?,
                         _ => {
                             return Err(format!(
@@ -173,6 +194,14 @@ impl Palette {
                     pos_idx += 1;
                 }
             }
+            let has_rgb = emissive[0] > 0 || emissive[1] > 0 || emissive[2] > 0;
+            let emissive_strength = if has_rgb {
+                explicit_emit_strength
+                    .or(inline_emit_strength)
+                    .unwrap_or(default_emit_strength)
+            } else {
+                0.0
+            };
 
             let capacity = (cols * rows) as usize;
             let (col, row) = if let Some((c, r)) = explicit_cell {
@@ -216,6 +245,7 @@ impl Palette {
                 metallic,
                 ao,
                 emissive,
+                emissive_strength,
                 uv,
             });
             name_map.insert(key, idx);
@@ -244,6 +274,17 @@ impl Palette {
         Ok(pal)
     }
 
+    /// Maximum HDR emissive strength across all emissive swatches (at least 1.0).
+    /// When > 1.0, glTF export emits `KHR_materials_emissive_strength` with this value
+    /// while `_emissive.png` texels are scaled in linear space by `swatch_strength / max_strength`.
+    pub fn max_emissive_strength(&self) -> f32 {
+        self.swatches
+            .iter()
+            .filter(|s| s.is_emissive())
+            .map(|s| s.emissive_strength)
+            .fold(1.0f32, f32::max)
+    }
+
     pub fn rebuild_atlases(&mut self) {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -260,6 +301,8 @@ impl Palette {
             self.orm_rgb[i * 3 + 2] = 0;
         }
 
+        let max_es = self.max_emissive_strength();
+
         for sw in &self.swatches {
             let x0 = (sw.col * self.width / self.cols) as usize;
             let x1 = ((sw.col + 1) * self.width / self.cols) as usize;
@@ -269,6 +312,25 @@ impl Palette {
             let r_b = (sw.roughness.clamp(0.0, 1.0) * 255.0).round() as u8;
             let m_b = (sw.metallic.clamp(0.0, 1.0) * 255.0).round() as u8;
 
+            // Scale swatch emissive in linear space against max_es so a single material
+            // reproduces exact per-swatch HDR radiance when multiplied by emissiveStrength.
+            let enc_em = if !sw.is_emissive() {
+                [0u8, 0, 0]
+            } else if (sw.emissive_strength - max_es).abs() < 1e-5 {
+                sw.emissive
+            } else {
+                let ratio = (sw.emissive_strength / max_es).clamp(0.0, 1.0);
+                let scale_ch = |c: u8| -> u8 {
+                    let lin = srgb_to_linear(c as f32 / 255.0) * ratio;
+                    (linear_to_srgb(lin) * 255.0).round().clamp(0.0, 255.0) as u8
+                };
+                [
+                    scale_ch(sw.emissive[0]),
+                    scale_ch(sw.emissive[1]),
+                    scale_ch(sw.emissive[2]),
+                ]
+            };
+
             for y in y0..y1 {
                 for x in x0..x1 {
                     let p = y * w + x;
@@ -276,7 +338,7 @@ impl Palette {
                     self.orm_rgb[p * 3] = ao_b;
                     self.orm_rgb[p * 3 + 1] = r_b;
                     self.orm_rgb[p * 3 + 2] = m_b;
-                    self.emissive_rgb[p * 3..p * 3 + 3].copy_from_slice(&sw.emissive);
+                    self.emissive_rgb[p * 3..p * 3 + 3].copy_from_slice(&enc_em);
                 }
             }
         }
@@ -391,6 +453,18 @@ impl Palette {
         ]
     }
 
+    /// Sample HDR linear emissive radiance (`srgb_to_linear(texel) * max_emissive_strength()`).
+    #[inline]
+    pub fn sample_emissive_linear(&self, uv: Vec2) -> [f32; 3] {
+        let em = self.sample_emissive_nearest(uv);
+        let es = self.max_emissive_strength();
+        [
+            srgb_to_linear(em[0]) * es,
+            srgb_to_linear(em[1]) * es,
+            srgb_to_linear(em[2]) * es,
+        ]
+    }
+
     /// Render a labeled visual contact sheet PNG showing every tile's color, name, and R/M/E tags.
     pub fn render_swatch_sheet_png(&self) -> Vec<u8> {
         let cell_w = 96i32;
@@ -401,15 +475,22 @@ impl Palette {
         let h = (header_h + self.rows as i32 * (cell_h + pad) + pad) as usize;
         let mut c = Canvas::new(w, h, [24, 24, 28, 255]);
 
+        let max_es = self.max_emissive_strength();
+        let hdr_tag = if max_es > 1.0 + 1e-4 {
+            format!(" HDR:{max_es:.1}x")
+        } else {
+            String::new()
+        };
         let title = format!(
-            "PALETTE {}x{}@{} ({}x{}px) USED:{}/{}",
+            "PALETTE {}x{}@{} ({}x{}px) USED:{}/{}{}",
             self.cols,
             self.rows,
             self.tile_px,
             self.width,
             self.height,
             self.swatches.len(),
-            self.cols * self.rows
+            self.cols * self.rows,
+            hdr_tag
         );
         c.draw_text(8, 8, &title, [230, 232, 240, 255], 1);
 
@@ -447,12 +528,18 @@ impl Palette {
 
             let short_name: String = sw.name.chars().take(14).collect();
             c.draw_text(x + 3, y + 33, &short_name, [235, 235, 240, 255], 1);
-            let meta = format!(
-                "R{:.1} M{:.1}{}",
-                sw.roughness,
-                sw.metallic,
-                if sw.is_translucent() { " A" } else if sw.is_emissive() { " E" } else { "" }
-            );
+            let em_tag = if sw.is_translucent() {
+                " A".to_string()
+            } else if sw.is_emissive() {
+                if (sw.emissive_strength - 1.0).abs() > 0.05 {
+                    format!(" E*{:.1}", sw.emissive_strength)
+                } else {
+                    " E".to_string()
+                }
+            } else {
+                String::new()
+            };
+            let meta = format!("R{:.1} M{:.1}{}", sw.roughness, sw.metallic, em_tag);
             c.draw_text(x + 3, y + 44, &meta, [160, 166, 180, 255], 1);
         }
 
@@ -477,16 +564,21 @@ pub fn compute_cell_uv_center(
 
 fn strip_comment(line: &str) -> &str {
     // Only treat `#` as a comment when preceded by start-of-line or whitespace,
-    // so hex colors like `#56823a` are preserved!
+    // so hex colors like `#56823a` and HDR emissives like `#FF3A0A*4.5` are preserved!
     let bytes = line.as_bytes();
     for i in 0..bytes.len() {
         if bytes[i] == b'#' {
             if i == 0 || bytes[i - 1].is_ascii_whitespace() {
-                // Check if next char is hex color (preceded by whitespace AND followed by 3/6/8 hex + ws/end)
+                // Check if next token is a hex color (optionally followed by `*<strength>`)
                 let rest = &line[i + 1..];
                 let tok = rest.split_whitespace().next().unwrap_or("");
-                let looks_like_hex = (tok.len() == 3 || tok.len() == 6 || tok.len() == 8)
-                    && tok.bytes().all(|b| b.is_ascii_hexdigit());
+                let (hex_part, mult_ok) = match tok.split_once('*') {
+                    Some((h, m)) => (h, !m.is_empty() && m.parse::<f32>().is_ok()),
+                    None => (tok, true),
+                };
+                let looks_like_hex = mult_ok
+                    && (hex_part.len() == 3 || hex_part.len() == 6 || hex_part.len() == 8)
+                    && hex_part.bytes().all(|b| b.is_ascii_hexdigit());
                 if i == 0 || !looks_like_hex {
                     return &line[..i];
                 }
@@ -535,14 +627,38 @@ fn parse_unit(s: &str, lineno: usize, field: &str) -> Result<f32, String> {
     Ok(v.clamp(0.0, 1.0))
 }
 
-fn parse_emissive(s: &str, basecolor: [u8; 4], lineno: usize) -> Result<[u8; 3], String> {
-    if s == "-" || s == "0" || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false") {
-        Ok([0, 0, 0])
-    } else if s == "1" || s.eq_ignore_ascii_case("true") {
-        Ok([basecolor[0], basecolor[1], basecolor[2]])
+fn parse_nonneg(s: &str, lineno: usize, field: &str) -> Result<f32, String> {
+    let v: f32 = s
+        .parse()
+        .map_err(|_| format!("palette line {lineno}: invalid {field} '{s}'"))?;
+    if !v.is_finite() || v < 0.0 {
+        return Err(format!(
+            "palette line {lineno}: {field} must be finite and >= 0 (got '{s}')"
+        ));
+    }
+    Ok(v)
+}
+
+fn parse_emissive(
+    s: &str,
+    basecolor: [u8; 4],
+    lineno: usize,
+) -> Result<([u8; 3], Option<f32>), String> {
+    let (color_part, mult_opt) = match s.split_once('*') {
+        Some((c, m)) => (c, Some(parse_nonneg(m, lineno, "emissive strength")?)),
+        None => (s, None),
+    };
+    if color_part == "-"
+        || color_part == "0"
+        || color_part.eq_ignore_ascii_case("none")
+        || color_part.eq_ignore_ascii_case("false")
+    {
+        Ok(([0, 0, 0], None))
+    } else if color_part == "1" || color_part.eq_ignore_ascii_case("true") {
+        Ok(([basecolor[0], basecolor[1], basecolor[2]], mult_opt))
     } else {
-        let rgba = parse_hex_rgba(s).map_err(|e| format!("palette line {lineno}: {e}"))?;
-        Ok([rgba[0], rgba[1], rgba[2]])
+        let rgba = parse_hex_rgba(color_part).map_err(|e| format!("palette line {lineno}: {e}"))?;
+        Ok(([rgba[0], rgba[1], rgba[2]], mult_opt))
     }
 }
 

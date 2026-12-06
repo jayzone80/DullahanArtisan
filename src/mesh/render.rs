@@ -17,6 +17,7 @@ pub struct RenderOptions {
     pub wireframe: bool,
     pub show_colliders: bool,
     pub show_bones: bool,
+    pub show_sockets: bool,
     pub hud: bool,
     pub bg: [u8; 4],
     pub focus_bounds: Option<Aabb>,
@@ -36,6 +37,7 @@ impl Default for RenderOptions {
             wireframe: false,
             show_colliders: false,
             show_bones: false,
+            show_sockets: false,
             hud: false,
             bg: [212, 221, 232, 255],
             focus_bounds: None,
@@ -384,7 +386,7 @@ fn shade_pbr(
     } else {
         let bc = palette.sample_basecolor_nearest(uv);
         let orm = palette.sample_orm_nearest(uv);
-        let em = palette.sample_emissive_nearest(uv);
+        let em = palette.sample_emissive_linear(uv);
         (
             Vec3::new(
                 srgb_to_linear(bc[0] as f32 / 255.0),
@@ -395,11 +397,7 @@ fn shade_pbr(
             orm[0],
             orm[1].clamp(0.06, 1.0),
             orm[2].clamp(0.0, 1.0),
-            Vec3::new(
-                srgb_to_linear(em[0]),
-                srgb_to_linear(em[1]),
-                srgb_to_linear(em[2]),
-            ),
+            Vec3::new(em[0], em[1], em[2]),
             base_n,
         )
     };
@@ -802,6 +800,53 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                 canvas.fill_rect(cx - 3, cy - 3, 7, 7, [14, 16, 22, 235]);
                 canvas.fill_rect(cx - 2, cy - 2, 5, 5, col);
             }
+        }
+    }
+
+    // Optional attachment socket crosshairs + local RGB orientation ticks + labels (--sockets or --bones)
+    if (opts.show_sockets || opts.show_bones) && !mesh.sockets.is_empty() {
+        let wf_w = w as f32;
+        let wf_h = h as f32;
+        let bb = mesh.compute_bounds();
+        let arm = if bb.is_valid() {
+            (bb.size().len() * 0.045).clamp(0.035, 0.22)
+        } else {
+            0.08
+        };
+        let axis_cols = [
+            [240, 82, 82, 255],  // +X red
+            [86, 232, 118, 255], // +Y green
+            [88, 168, 255, 255], // +Z blue
+        ];
+        for s in &mesh.sockets {
+            let Some(p0) = cam.project(s.position, wf_w, wf_h) else {
+                continue;
+            };
+            let (cx, cy) = (p0.0 as i32, p0.1 as i32);
+            let axes = s.basis_axes();
+            for (k, ax) in axes.iter().enumerate() {
+                if let Some(pt) = cam.project(s.position + *ax * arm, wf_w, wf_h) {
+                    canvas.draw_line(cx, cy, pt.0 as i32, pt.1 as i32, axis_cols[k]);
+                }
+            }
+            // High-contrast crosshair + center marker
+            let dark = [14, 16, 22, 240];
+            let hi = [255, 110, 235, 255];
+            canvas.draw_line(cx - 6, cy, cx + 6, cy, dark);
+            canvas.draw_line(cx, cy - 6, cx, cy + 6, dark);
+            canvas.draw_line(cx - 5, cy, cx + 5, cy, hi);
+            canvas.draw_line(cx, cy - 5, cx, cy + 5, hi);
+            canvas.fill_rect(cx - 2, cy - 2, 5, 5, dark);
+            canvas.fill_rect(cx - 1, cy - 1, 3, 3, [255, 235, 120, 255]);
+
+            // Compact dark-backed name badge clamped inside viewport
+            let lbl: String = s.name.chars().take(18).collect();
+            let bw = (lbl.len() as i32) * 6 + 6;
+            let bh = 11i32;
+            let lx = (cx + 7).clamp(2, (w as i32 - bw - 2).max(2));
+            let ly = (cy - 12).clamp(2, (h as i32 - bh - 2).max(2));
+            canvas.fill_rect(lx, ly, bw, bh, [14, 16, 22, 205]);
+            canvas.draw_text(lx + 3, ly + 2, &lbl, [255, 212, 248, 255], 1);
         }
     }
 

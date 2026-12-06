@@ -693,3 +693,212 @@ fn seamless_pbr_texture_and_trim_bake_with_svg_overlay() {
     let rep_glb = validate_glb_bytes(&glb).unwrap();
     assert!(rep_glb.is_ok(), "trim-mapped GLB errors: {:?}", rep_glb.errors);
 }
+
+#[test]
+fn hdr_emissive_strength_palette_gltf_and_linear_scaling() {
+    use dullahan_artisan::common::json::parse_json;
+    use dullahan_artisan::common::math::srgb_to_linear;
+
+    let pal_src = r#"
+grid 4x2@16 bg=#18181c
+body_matte  #606870  .85  0   -
+glow_sdr    #ffffff  .30  0   #ffffff      # normal 1.0 SDR glow
+glow_hdr    #ff4411  .20  0   #ff3a0a*4.5  # HDR bloom multiplier
+glow_mid    #44ccff  .25  0   #44ccff es=2.25
+"#;
+    let pal = Palette::parse(pal_src).unwrap();
+    assert!((pal.max_emissive_strength() - 4.5).abs() < 1e-4);
+
+    // Verify strongest swatch keeps exact RGB and SDR swatch scales in linear space so texel * 4.5 ~= 1.0
+    let hdr_uv = pal.resolve_mat("glow_hdr").unwrap().uv;
+    let hdr_raw = pal.sample_emissive_nearest(hdr_uv);
+    assert!((hdr_raw[0] - 1.0).abs() < 0.01);
+    assert!((hdr_raw[1] - (0x3a as f32 / 255.0)).abs() < 0.01);
+
+    let sdr_uv = pal.resolve_mat("glow_sdr").unwrap().uv;
+    let sdr_lin = pal.sample_emissive_linear(sdr_uv);
+    for ch in sdr_lin {
+        assert!((ch - 1.0).abs() < 0.05, "expected linear SDR glow ~= 1.0 after HDR scaling, got {ch}");
+    }
+    let mid_uv = pal.resolve_mat("glow_mid").unwrap().uv;
+    let mid_lin = pal.sample_emissive_linear(mid_uv);
+    let expected_b = srgb_to_linear(1.0) * 2.25;
+    assert!((mid_lin[2] - expected_b).abs() < 0.08, "expected mid HDR blue ~{expected_b}, got {}", mid_lin[2]);
+
+    // Verify swatch sheet renders cleanly
+    let sheet = pal.render_swatch_sheet_png();
+    assert!(inspect_and_verify_png(&sheet).is_ok());
+
+    // Build model using all swatches -> single draw call + KHR_materials_emissive_strength in glTF/GLB
+    let mdl_src = r#"
+box body_matte 0,.5,0 1,1,1
+box glow_sdr   0,1.05,-.2 .2,.1,.2
+box glow_hdr   0,1.05,.2  .2,.1,.2
+box glow_mid   .3,1.05,0  .15,.1,.15
+"#;
+    let parsed = compile_model(mdl_src, "hdr_beacon", &pal).unwrap();
+    let (gltf, stats) = export_gltf_json(&parsed.mesh, &pal, "hdr_beacon", None).unwrap();
+    assert_eq!(stats.draw_calls, 1, "HDR emissive scaling must preserve single draw call");
+    let root = parse_json(&gltf).unwrap();
+    let exts = root.get("extensionsUsed").and_then(|v| v.as_arr()).expect("missing extensionsUsed");
+    assert!(exts.iter().any(|e| e.as_str() == Some("KHR_materials_emissive_strength")));
+    let mat0 = &root.get("materials").and_then(|v| v.as_arr()).unwrap()[0];
+    let es = mat0
+        .get("extensions")
+        .and_then(|e| e.get("KHR_materials_emissive_strength"))
+        .and_then(|k| k.get("emissiveStrength"))
+        .and_then(|v| v.as_f64())
+        .expect("missing emissiveStrength");
+    assert!((es - 4.5).abs() < 1e-4, "expected emissiveStrength=4.5, got {es}");
+
+    let rep_gltf = validate_gltf_json_str(&gltf).unwrap();
+    assert!(rep_gltf.is_ok(), "HDR glTF errors: {:?}", rep_gltf.errors);
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "hdr_beacon", None).unwrap();
+    let rep_glb = validate_glb_bytes(&glb).unwrap();
+    assert!(rep_glb.is_ok(), "HDR GLB errors: {:?}", rep_glb.errors);
+
+    // Confirm SDR-only palette omits KHR_materials_emissive_strength
+    let sdr_pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let sdr_parsed = compile_model("box steel_mid 0,.5,0 1,1,1", "sdr_box", &sdr_pal).unwrap();
+    let (sdr_gltf, _) = export_gltf_json(&sdr_parsed.mesh, &sdr_pal, "sdr_box", None).unwrap();
+    assert!(!sdr_gltf.contains("KHR_materials_emissive_strength"));
+}
+
+#[test]
+fn attachment_sockets_root_node_bone_mirror_and_qa_render() {
+    use dullahan_artisan::common::json::parse_json;
+
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+skel
+  bone Spine     -     0,0.5,0   0,1.1,0   r=.18
+  bone LeftHand  Spine 0.4,1.0,0 0.55,1.0,0 r=.08 m=x
+  socket Grip_L  LeftHand 0.52,1.0,0.06 r=0,90,0 m=x
+end
+
+box @core steel_mid 0,0.8,0 0.5,0.6,0.4 bev=.02 wn=1 bone=Spine
+socket Anchor_L 0.35,0.6,0.25 r=15,30,10 m=x
+socket TopCam   0,1.25,0      r=-10,0,0
+
+node Turret 0,1.1,0 r=0,45,0
+  cyl brass_gold 0,0,0 .12,.12,.3 a=b seg=10
+  socket EmitterTip 0,0.15,0.45 r=0,0,0
+end
+"#;
+    let parsed = compile_model(src, "socket_rig", &pal).unwrap();
+    // Root/bone sockets: Grip_L, Grip_R, Anchor_L, Anchor_R, TopCam (5) + Turret socket: EmitterTip (1) = 6
+    assert_eq!(parsed.mesh.total_socket_count(), 6);
+
+    let (gltf, _) = export_gltf_json(&parsed.mesh, &pal, "socket_rig", None).unwrap();
+    let rep_gltf = validate_gltf_json_str(&gltf).unwrap();
+    assert!(rep_gltf.is_ok(), "socket glTF errors: {:?}", rep_gltf.errors);
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "socket_rig", None).unwrap();
+    let rep_glb = validate_glb_bytes(&glb).unwrap();
+    assert!(rep_glb.is_ok(), "socket GLB errors: {:?}", rep_glb.errors);
+
+    let root = parse_json(&gltf).unwrap();
+    let nodes = root.get("nodes").and_then(|v| v.as_arr()).unwrap();
+    let find_node = |name: &str| -> (usize, &dullahan_artisan::common::json::JsonVal) {
+        nodes
+            .iter()
+            .enumerate()
+            .find(|(_, n)| n.get("name").and_then(|v| v.as_str()) == Some(name))
+            .unwrap_or_else(|| panic!("missing glTF node '{name}'"))
+    };
+
+    // Every socket must be mesh-less
+    for sname in ["Grip_L", "Grip_R", "Anchor_L", "Anchor_R", "TopCam", "EmitterTip"] {
+        let (_, sn) = find_node(sname);
+        assert!(sn.get("mesh").is_none(), "socket '{sname}' should not have a mesh");
+    }
+
+    // Verify mirrored root socket translation & rotation exist and X is negated
+    let (_, anchor_r) = find_node("Anchor_R");
+    let tr = anchor_r.get("translation").and_then(|v| v.as_arr()).unwrap();
+    assert!((tr[0].as_f64().unwrap() - (-0.35)).abs() < 1e-4);
+    assert!((tr[1].as_f64().unwrap() - 0.6).abs() < 1e-4);
+    assert!((tr[2].as_f64().unwrap() - 0.25).abs() < 1e-4);
+    assert!(anchor_r.get("rotation").is_some());
+
+    // Verify Grip_R is parented under RightHand with local translation (-0.52 - -0.40, 0, 0.06) = (-0.12, 0, 0.06)
+    let (grip_r_idx, grip_r) = find_node("Grip_R");
+    let (_, right_hand) = find_node("RightHand");
+    let rh_children = right_hand.get("children").and_then(|v| v.as_arr()).unwrap();
+    assert!(rh_children.iter().any(|c| c.as_usize() == Some(grip_r_idx)));
+    let gr_t = grip_r.get("translation").and_then(|v| v.as_arr()).unwrap();
+    assert!((gr_t[0].as_f64().unwrap() - (-0.12)).abs() < 1e-4);
+    assert!((gr_t[2].as_f64().unwrap() - 0.06).abs() < 1e-4);
+
+    // Verify EmitterTip is parented under Turret
+    let (tip_idx, _) = find_node("EmitterTip");
+    let (_, turret) = find_node("Turret");
+    let t_children = turret.get("children").and_then(|v| v.as_arr()).unwrap();
+    assert!(t_children.iter().any(|c| c.as_usize() == Some(tip_idx)));
+
+    // Verify --sockets crosshair QA overlay actually draws over the render
+    let mut opts_plain = RenderOptions::default();
+    opts_plain.width = 240;
+    opts_plain.height = 180;
+    let png_plain = render_to_png(&parsed.mesh, &pal, &opts_plain);
+    let mut opts_sock = opts_plain.clone();
+    opts_sock.show_sockets = true;
+    let png_sock = render_to_png(&parsed.mesh, &pal, &opts_sock);
+    assert!(inspect_and_verify_png(&png_sock).is_ok());
+    assert_ne!(png_plain, png_sock, "--sockets overlay should visibly draw socket markers");
+}
+
+#[test]
+fn post_csg_coplanar_simplification_reduces_beveled_booleans() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let body = r#"
+  add box steel_mid  0,0.6,0   2.0,1.0,1.2 bev=.04
+  sub box iron_dark  0,0.65,0  0.5,0.4,1.6
+  sub box iron_dark  0.65,0.2,0 0.4,0.45,1.6
+  sub box iron_dark -0.65,0.2,0 0.4,0.45,1.6
+  sub cyl iron_dark  0,1.1,0   0.22,0.22,0.5 seg=12
+"#;
+    let raw_src = format!("csg @part simplify=0 wn=1\n{body}\nend\n");
+    let simp_src = format!("csg @part simplify=1 wn=1\n{body}\nend\n");
+
+    let raw = compile_model(&raw_src, "csg_raw", &pal).unwrap();
+    let simp = compile_model(&simp_src, "csg_simp", &pal).unwrap();
+
+    let raw_tris = raw.mesh.tris.len();
+    let simp_tris = simp.mesh.tris.len();
+    assert!(
+        simp_tris * 100 < raw_tris * 65,
+        "expected coplanar simplification to cut beveled CSG tris significantly: raw={raw_tris}, simp={simp_tris}"
+    );
+
+    // Total surface area must be preserved within 1%
+    let mesh_area = |m: &dullahan_artisan::mesh::geom::Mesh| -> f32 {
+        m.tris
+            .iter()
+            .map(|t| (t.b - t.a).cross(t.c - t.a).len() * 0.5)
+            .sum()
+    };
+    let a_raw = mesh_area(&raw.mesh);
+    let a_simp = mesh_area(&simp.mesh);
+    assert!(
+        (a_raw - a_simp).abs() <= a_raw * 0.01 + 1e-4,
+        "CSG simplification altered surface area: raw={a_raw:.5} vs simp={a_simp:.5}"
+    );
+
+    // Both outer body and inner cutter materials must be preserved
+    let steel_uv = pal.resolve_mat("steel_mid").unwrap().uv;
+    let iron_uv = pal.resolve_mat("iron_dark").unwrap().uv;
+    assert!(simp.mesh.tris.iter().any(|t| (t.uv.x - steel_uv.x).abs() < 1e-4 && (t.uv.y - steel_uv.y).abs() < 1e-4));
+    assert!(simp.mesh.tris.iter().any(|t| (t.uv.x - iron_uv.x).abs() < 1e-4 && (t.uv.y - iron_uv.y).abs() < 1e-4));
+
+    // GLB must be strictly smaller and pass full validation (including outward normals under wn=1!)
+    let (glb_raw, _) = export_glb(&raw.mesh, &pal, "csg_raw", None).unwrap();
+    let (glb_simp, _) = export_glb(&simp.mesh, &pal, "csg_simp", None).unwrap();
+    assert!(
+        glb_simp.len() < glb_raw.len(),
+        "expected smaller GLB after CSG cleanup: raw={}B vs simp={}B",
+        glb_raw.len(),
+        glb_simp.len()
+    );
+    let rep = validate_glb_bytes(&glb_simp).unwrap();
+    assert!(rep.is_ok(), "simplified CSG GLB errors: {:?}", rep.errors);
+}

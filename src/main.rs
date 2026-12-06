@@ -113,9 +113,15 @@ fn cmd_pal(args: &[String]) -> Result<(), String> {
 
     let blend_cnt = pal.swatches.iter().filter(|s| s.is_translucent()).count();
     let em_cnt = pal.swatches.iter().filter(|s| s.is_emissive()).count();
+    let max_es = pal.max_emissive_strength();
+    let es_tag = if max_es > 1.0 + 1e-4 {
+        format!(" max_es={max_es:.2}")
+    } else {
+        String::new()
+    };
     let total_kb = (bc_bytes.len() + orm_bytes.len() + em_bytes.len()) as f64 / 1024.0;
     println!(
-        "OK pal {}x{}@{} ({}x{}) used={}/{} opaque={} blend={} emissive={} pngs={:.2}KB -> {}_{{basecolor,orm,emissive}}.png",
+        "OK pal {}x{}@{} ({}x{}) used={}/{} opaque={} blend={} emissive={}{} pngs={:.2}KB -> {}_{{basecolor,orm,emissive}}.png",
         pal.cols,
         pal.rows,
         pal.tile_px,
@@ -126,6 +132,7 @@ fn cmd_pal(args: &[String]) -> Result<(), String> {
         pal.swatches.len() - blend_cnt,
         blend_cnt,
         em_cnt,
+        es_tag,
         total_kb,
         prefix
     );
@@ -260,6 +267,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             "--wire" | "--wireframe" => opts.wireframe = true,
             "--colliders" => opts.show_colliders = true,
             "--bones" | "--rig" => opts.show_bones = true,
+            "--sockets" | "--socket" => opts.show_sockets = true,
             "--morph" | "--shape" => {
                 i += 1;
                 let spec = args
@@ -428,13 +436,19 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     } else {
         format!(" anims={}", parsed.mesh.actions.len())
     };
+    let total_sockets = parsed.mesh.total_socket_count();
+    let socket_info = if total_sockets == 0 {
+        String::new()
+    } else {
+        format!(" sockets={total_sockets}")
+    };
     let col_info = if parsed.mesh.colliders.is_empty() {
         String::new()
     } else {
         format!(" cols={}", parsed.mesh.colliders.len())
     };
     println!(
-        "OK mesh {} tris={} verts={} draws={} bbox=[{:.2}x{:.2}x{:.2}] y=[{:.2}..{:.2}] parts={}{}{}{}{}{}{}",
+        "OK mesh {} tris={} verts={} draws={} bbox=[{:.2}x{:.2}x{:.2}] y=[{:.2}..{:.2}] parts={}{}{}{}{}{}{}{}",
         parsed.name,
         total_tris,
         total_tris * 3,
@@ -446,6 +460,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
         if bb.is_valid() { bb.max.y } else { 0.0 },
         parsed.part_count,
         node_info,
+        socket_info,
         bone_info,
         morph_info,
         anim_info,
@@ -1187,7 +1202,7 @@ USAGE:
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--render <png>] [--turn <png>] [--focus <id>]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
-               [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--hud 0|1]
+               [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--hud 0|1]
   artisan sfx <file.sfx> [-k <kit>] [-o <out.wav>] [--var N]
               [--plot <png>] [--size WxH] [--seed S]
   artisan svg <file.svg> [-o <out.png>] [--preview <qa.png>]
@@ -1214,10 +1229,12 @@ fn cmd_spec(args: &[String]) -> Result<(), String> {
     if topic == "all" || topic == "pal" {
         println!(
             r#"=== PAL (.pal) ===
-Header: grid <C>x<R>@<tilePx> [bg=#RRGGBB]   (or shorthand: grid 8@16 / 8x16)
-Swatch: <name> <#RGB|#RRGGBB|#RRGGBBAA> [rough=.88] [metal=0] [emissive=-|#hex|1] [ao=1] [at=c,r]
+Header: grid <C>x<R>@<tilePx> [bg=#RRGGBB] [emit_strength=1]   (or shorthand: grid 8@16 / 8x16)
+Swatch: <name> <#RGB|#RRGGBB|#RRGGBBAA> [rough=.88] [metal=0] [emissive=-|#hex|1[*strength]] [ao=1] [es=1] [at=c,r]
 Output: <prefix>_basecolor.png (RGBA sRGB), <prefix>_orm.png (R=AO G=Rough B=Metal), <prefix>_emissive.png (RGB)
 Note:   #RRGGBBAA with alpha<FF auto-routes triangles into an optional 2nd BLEND draw call.
+        HDR emissive multipliers (#hex*4.5 or es=4.5 / emit_strength=4.5) emit glTF KHR_materials_emissive_strength
+        with the palette max strength and linear-scale _emissive.png texels to preserve 1 draw call.
 "#
         );
     }
@@ -1229,8 +1246,10 @@ Textures:   tex <name> <path.tex|png_prefix> [tile=2,2] [res=512]   (embeds PBR 
             band <name> <tex_name> <v0..v1|u0,v0,u1,v1>             (named trim-sheet band; use directly as <mat> or uv=<band>!)
 Blocks:     def <name> ... end | grp [@id] [mat] [x,y,z] [flags...] ... end
 ChildNodes: node <name> [x,y,z] [r=rx,ry,rz] [s=sx,sy,sz] [m=...] ... end  (nestable glTF child mesh w/ local pivot!)
+Sockets:    socket <name> [x,y,z] [r=rx,ry,rz] [bone=<name>] [m=x|y|z|xz]  (empty transform child node; valid at root, inside node, or inside skel; m=x auto-mirrors _L<->_R)
 Skeleton:   skel ... end  (alias: rig; exports glTF 2.0 `skins` w/ auto smooth skinning + optional rigid `bone=<name>`)
             bone <name> <parent|-> <head_x,y,z> <tail_x,y,z> [r=rad] [falloff=3] [m=x]
+            socket <name> <parent_bone|-> <x,y,z> [r=rx,ry,rz] [m=x|y|z|xz]
 Morphs:     morph <name> [w=0] ... end  (alias: shape; glTF 2.0 morph targets + mesh.extras.targetNames)
             scale   [@tag] <sx,sy,sz> [at=x,y,z] [r=rad] [m=x]
             move    [@tag] <dx,dy,dz> [at=x,y,z] [r=rad] [m=x]  (alias: shift)
@@ -1243,7 +1262,7 @@ Actions:    anim <name> [dur=1] [fps=24] [loop=0|1] ... end   (alias: action; gl
             mw  <sec|Nf> <morph_name> <weight> [i=step|lin|ease|easein|easeout|cubic]         (animates glTF morph weights!)
             ev  <sec|Nf> <event_name> [data...]               (e.g. ev 0.00 sfx:footstep_l)
 Colliders:  col <node_name> [x,y,z] [flags...] ... end   (exports separate child glTF node; mat optional inside)
-Booleans:   csg [@id] [mat] [x,y,z] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>)
+Booleans:   csg [@id] [mat] [x,y,z] [simplify=1] [weld=1e-4] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>; auto coplanar face merge)
 Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets organic sculpting)
             SDF prims: sph <x,y,z> <r> | ell <x,y,z> <rx,ry,rz> | cap <x0,y0,z0> <x1,y1,z1> <r0[,r1]>
                        box <x,y,z> <sx,sy,sz> [rnd=r] | cyl <x,y,z> <r,h> [rnd=r] | tor <x,y,z> <R,r>
@@ -1258,7 +1277,7 @@ Primitives (1 line each):
   pyr [@id] <mat> <x,y,z> <sx,sy,sz>          [sides=4] [o=ox,oz] [fc=...]
   ico [@id] <mat> <x,y,z> <r>                 [sub=1] [jit=0] [seed=1] [mats=m1,m2,...]
   tor [@id] <mat> <x,y,z> <R,r>               [seg=16] [tseg=8]
-  pri [@id] <mat> <x,y,z> <depth> <x:y,...>   [bev=b] [fc=...]   (2D polygon extrude along Z)
+  pri [@id] <mat> <x,y,z> <depth> <x:y,...>   [bev=b] [fc=...]   (extrudes 2D XY polygon symmetrically over z=[-depth/2..+depth/2]; a=o keeps exact X,Y; use a=b to ground min-Y to 0)
   lat [@id] <mat> <x,y,z> <r:y,...>           [seg=12] [cap=1] [fc=...]
   tub [@id] <mat> <x,y,z> <r|r0,r1> <x:y:z,.> [seg=8] [cap=1]
   lof [@id] <mat> <x,y,z> <x:y:z/rx:ry[/tw][/mat],...> [seg=10] [ph=0] [cap=1]
@@ -1272,7 +1291,7 @@ Universal flags:
   uv=<band|v0..v1|u0,v0,u1,v1>  uvs=su[,sv]  uvo=ou,ov  uvr=deg  (for PBR tex/band mapped primitives)
   bend=deg:along[:toward]  twist=deg:axis  rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
-CLI flags:  --ov old:new[,old2:new2] (repeatable atomic palette swatch swap)  --ext-pal <prefix>
+CLI flags:  --ov old:new[,old2:new2] (repeatable atomic palette swatch swap)  --ext-pal <prefix>  --sockets
 "#
         );
     }

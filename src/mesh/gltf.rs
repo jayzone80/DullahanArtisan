@@ -615,8 +615,11 @@ fn build_gltf_payload(
         ]));
     }
 
+    let max_emissive_strength = palette.max_emissive_strength();
+    let use_hdr_emissive = max_emissive_strength > 1.0 + 1e-4 && (any_pal_opaque || has_translucent);
+
     let make_mat = |mat_name: &str, alpha_mode: &str| -> JsonVal {
-        obj(vec![
+        let mut fields = vec![
             ("name", JsonVal::Str(mat_name.into())),
             ("alphaMode", JsonVal::Str(alpha_mode.into())),
             (
@@ -646,7 +649,17 @@ fn build_gltf_payload(
                 "emissiveFactor",
                 JsonVal::Arr(vec![JsonVal::Num(1.0), JsonVal::Num(1.0), JsonVal::Num(1.0)]),
             ),
-        ])
+        ];
+        if use_hdr_emissive {
+            fields.push((
+                "extensions",
+                obj(vec![(
+                    "KHR_materials_emissive_strength",
+                    obj(vec![("emissiveStrength", JsonVal::Num(max_emissive_strength as f64))]),
+                )]),
+            ));
+        }
+        obj(fields)
     };
 
     let opaque_mat_idx = if any_pal_opaque {
@@ -922,10 +935,38 @@ fn build_gltf_payload(
     // Track which glTF node holds the root mesh (needed for glTF `weights` animation channel!)
     let mut root_mesh_node_idx: usize = 0;
 
+    let build_socket_node = |s_name: &str, t: Vec3, rot_deg: Vec3| -> JsonVal {
+        let mut sf = vec![("name", JsonVal::Str(s_name.into()))];
+        if t.len_sq() > 1e-12 {
+            sf.push((
+                "translation",
+                JsonVal::Arr(vec![
+                    JsonVal::Num(t.x as f64),
+                    JsonVal::Num(t.y as f64),
+                    JsonVal::Num(t.z as f64),
+                ]),
+            ));
+        }
+        if rot_deg.len_sq() > 1e-12 {
+            let q = quat_from_euler_xyz_deg(rot_deg);
+            sf.push((
+                "rotation",
+                JsonVal::Arr(vec![
+                    JsonVal::Num(q[0] as f64),
+                    JsonVal::Num(q[1] as f64),
+                    JsonVal::Num(q[2] as f64),
+                    JsonVal::Num(q[3] as f64),
+                ]),
+            ));
+        }
+        obj(sf)
+    };
+
     // If skinned, place skinned mesh on a sibling child node of the joint tree (cleanest glTF 2.0 hierarchy!)
     let mut gltf_skins: Vec<JsonVal> = Vec::new();
     let mut pending_skin: Option<(Vec<JsonVal>, Vec<Mat4>, Option<usize>)> = None;
     let mut attach_root_mesh_to_root = true;
+    let mut emitted_bone_sockets: HashSet<usize> = HashSet::new();
     if has_skin {
         if let Some(rmi) = root_mesh_idx {
             let sm_idx = all_nodes.len();
@@ -942,8 +983,10 @@ fn build_gltf_payload(
         let base_joint_node = all_nodes.len();
         let mut bone_children: Vec<Vec<usize>> = vec![Vec::new(); mesh.bones.len()];
         let mut first_root_joint: Option<usize> = None;
+        let mut bone_name_to_idx: HashMap<&str, usize> = HashMap::new();
         for (bi, b) in mesh.bones.iter().enumerate() {
             let n_idx = base_joint_node + bi;
+            bone_name_to_idx.insert(b.name.as_str(), bi);
             node_index_map.insert(b.name.clone(), n_idx);
             if let Some(pi) = b.parent {
                 bone_children[pi].push(n_idx);
@@ -952,6 +995,19 @@ fn build_gltf_payload(
                     first_root_joint = Some(n_idx);
                 }
                 root_children.push(JsonVal::Int(n_idx as i64));
+            }
+        }
+        // Pre-allocate node indices for bone-attached sockets right after the joint nodes
+        let mut bone_socket_entries: Vec<(usize, usize)> = Vec::new(); // (socket_idx, bone_idx)
+        let base_bone_socket_node = base_joint_node + mesh.bones.len();
+        for (si, sock) in mesh.sockets.iter().enumerate() {
+            if let Some(ref bname) = sock.bone {
+                if let Some(&bi) = bone_name_to_idx.get(bname.as_str()) {
+                    let s_node_idx = base_bone_socket_node + bone_socket_entries.len();
+                    bone_children[bi].push(s_node_idx);
+                    bone_socket_entries.push((si, bi));
+                    emitted_bone_sockets.insert(si);
+                }
             }
         }
         let mut joint_node_ids = Vec::with_capacity(mesh.bones.len());
@@ -978,6 +1034,14 @@ fn build_gltf_payload(
             all_nodes.push(obj(jf));
             joint_node_ids.push(JsonVal::Int((base_joint_node + bi) as i64));
             ibms.push(Mat4::translation(-b.head));
+        }
+        // Emit bone-attached socket nodes as children of their parent joint nodes
+        for (si, bi) in bone_socket_entries {
+            let sock = &mesh.sockets[si];
+            let local_t = sock.position - mesh.bones[bi].head;
+            let s_idx = all_nodes.len();
+            node_index_map.insert(sock.name.clone(), s_idx);
+            all_nodes.push(build_socket_node(&sock.name, local_t, sock.rotation_deg));
         }
         pending_skin = Some((joint_node_ids, ibms, first_root_joint));
     }
@@ -1047,8 +1111,8 @@ fn build_gltf_payload(
                 ]),
             ));
         }
-        if !cnode.children.is_empty() {
-            let mut ch_idx = Vec::with_capacity(cnode.children.len());
+        if !cnode.children.is_empty() || !cnode.sockets.is_empty() {
+            let mut ch_idx = Vec::with_capacity(cnode.children.len() + cnode.sockets.len());
             for ch in &cnode.children {
                 let ci = emit_child_node(
                     ch,
@@ -1060,6 +1124,35 @@ fn build_gltf_payload(
                     total_tris,
                 );
                 ch_idx.push(JsonVal::Int(ci as i64));
+            }
+            for sock in &cnode.sockets {
+                let si = all_nodes.len();
+                node_index_map.insert(sock.name.clone(), si);
+                let mut sf = vec![("name", JsonVal::Str(sock.name.clone()))];
+                if sock.position.len_sq() > 1e-12 {
+                    sf.push((
+                        "translation",
+                        JsonVal::Arr(vec![
+                            JsonVal::Num(sock.position.x as f64),
+                            JsonVal::Num(sock.position.y as f64),
+                            JsonVal::Num(sock.position.z as f64),
+                        ]),
+                    ));
+                }
+                if sock.rotation_deg.len_sq() > 1e-12 {
+                    let q = quat_from_euler_xyz_deg(sock.rotation_deg);
+                    sf.push((
+                        "rotation",
+                        JsonVal::Arr(vec![
+                            JsonVal::Num(q[0] as f64),
+                            JsonVal::Num(q[1] as f64),
+                            JsonVal::Num(q[2] as f64),
+                            JsonVal::Num(q[3] as f64),
+                        ]),
+                    ));
+                }
+                all_nodes.push(obj(sf));
+                ch_idx.push(JsonVal::Int(si as i64));
             }
             nf.push(("children", JsonVal::Arr(ch_idx)));
         }
@@ -1077,6 +1170,17 @@ fn build_gltf_payload(
             &mut total_draw_calls,
             &mut total_tris,
         );
+        root_children.push(JsonVal::Int(idx as i64));
+    }
+
+    // Emit root-level empty transform / attachment sockets
+    for (si, sock) in mesh.sockets.iter().enumerate() {
+        if emitted_bone_sockets.contains(&si) {
+            continue;
+        }
+        let idx = all_nodes.len();
+        node_index_map.insert(sock.name.clone(), idx);
+        all_nodes.push(build_socket_node(&sock.name, sock.position, sock.rotation_deg));
         root_children.push(JsonVal::Int(idx as i64));
     }
 
@@ -1478,6 +1582,12 @@ fn build_gltf_payload(
         ("bufferViews", JsonVal::Arr(buffer_views)),
         ("accessors", JsonVal::Arr(accessors)),
     ];
+    if use_hdr_emissive {
+        root_fields.push((
+            "extensionsUsed",
+            JsonVal::Arr(vec![JsonVal::Str("KHR_materials_emissive_strength".into())]),
+        ));
+    }
     if !gltf_skins.is_empty() {
         root_fields.push(("skins", JsonVal::Arr(gltf_skins)));
     }
