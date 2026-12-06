@@ -160,6 +160,8 @@ pub struct Triangle {
     pub is_translucent: bool,
     /// Optional external/baked PBR texture material index into `Mesh.textures` (`None` = shared palette atlas).
     pub tex_id: Option<u16>,
+    /// Optional palette swatch index (used to identify gradient swatches & keep material identity across varying UVs).
+    pub swatch_id: Option<u16>,
     /// Optional explicit rigid bone index (`bone=<name>`); `None` uses automatic smooth skinning when rigged.
     pub rigid_bone: Option<u16>,
     /// Optional `@part` tag index into `Mesh.tag_names` (used by `morph` blend-shape targeting).
@@ -365,6 +367,7 @@ impl Mesh {
             uv_c: mat.uv,
             is_translucent: mat.is_translucent,
             tex_id: None,
+            swatch_id: mat.swatch_id,
             rigid_bone: None,
             part_tag: None,
             ao: [1.0; 3],
@@ -401,6 +404,7 @@ impl Mesh {
             uv_c: uc,
             is_translucent,
             tex_id,
+            swatch_id: None,
             rigid_bone: None,
             part_tag: None,
             ao: [1.0; 3],
@@ -609,9 +613,10 @@ impl Mesh {
         const EPS_SQ: f32 = EPS * EPS;
 
         let mat_key = |t: &Triangle| -> (i32, i32) {
-            match t.tex_id {
-                Some(id) => (-(id as i32) - 1, -1),
-                None => ((t.uv.x * 10000.0).round() as i32, (t.uv.y * 10000.0).round() as i32),
+            match (t.tex_id, t.swatch_id) {
+                (Some(id), _) => (-(id as i32) - 1, -1),
+                (None, Some(sid)) => (-(sid as i32) - 1, -2),
+                (None, None) => ((t.uv.x * 10000.0).round() as i32, (t.uv.y * 10000.0).round() as i32),
             }
         };
         let cell_of = |p: Vec3| -> (i32, i32, i32) {
@@ -684,24 +689,31 @@ impl Mesh {
         const COS_CREASE: f32 = 0.25;
         let power = area_power.clamp(1.0, 12.0);
 
-        let quant_v = |p: Vec3, uv: Vec2| -> (i32, i32, i32, i32, i32) {
+        let mat_key = |t: &Triangle| -> (i32, i32) {
+            match (t.tex_id, t.swatch_id) {
+                (Some(id), _) => (-(id as i32) - 1, -1),
+                (None, Some(sid)) => (-(sid as i32) - 1, -2),
+                (None, None) => ((t.uv.x * 10000.0).round() as i32, (t.uv.y * 10000.0).round() as i32),
+            }
+        };
+        let quant_v = |p: Vec3, mk: (i32, i32)| -> (i32, i32, i32, i32, i32) {
             (
                 (p.x * 10000.0).round() as i32,
                 (p.y * 10000.0).round() as i32,
                 (p.z * 10000.0).round() as i32,
-                (uv.x * 10000.0).round() as i32,
-                (uv.y * 10000.0).round() as i32,
+                mk.0,
+                mk.1,
             )
         };
-        let quant_plane = |n: Vec3, p: Vec3, uv: Vec2| -> (i32, i32, i32, i32, i32, i32) {
+        let quant_plane = |n: Vec3, p: Vec3, mk: (i32, i32)| -> (i32, i32, i32, i32, i32, i32) {
             let d = n.dot(p);
             (
                 (n.x * 500.0).round() as i32,
                 (n.y * 500.0).round() as i32,
                 (n.z * 500.0).round() as i32,
                 (d * 1000.0).round() as i32,
-                (uv.x * 10000.0).round() as i32,
-                (uv.y * 10000.0).round() as i32,
+                mk.0,
+                mk.1,
             )
         };
 
@@ -716,21 +728,22 @@ impl Mesh {
                 tri_planes.push(None);
                 continue;
             }
-            let pk = quant_plane(fn_u, t.a, t.uv);
+            let mk = mat_key(t);
+            let pk = quant_plane(fn_u, t.a, mk);
             *plane_areas.entry(pk).or_insert(0.0) += area;
-            tri_planes.push(Some((pk, fn_u)));
+            tri_planes.push(Some((pk, fn_u, mk)));
         }
 
         // Pass 2: Collect unique face planes touching each vertex (deduped by plane key)
         let mut v_planes: HashMap<(i32, i32, i32, i32, i32), Vec<((i32, i32, i32, i32, i32, i32), Vec3, f32)>> =
             HashMap::new();
         for (ti, t) in self.tris.iter().enumerate() {
-            let Some((pk, fn_u)) = tri_planes[ti] else {
+            let Some((pk, fn_u, mk)) = tri_planes[ti] else {
                 continue;
             };
             let p_area = plane_areas.get(&pk).copied().unwrap_or(0.0);
             for p in [t.a, t.b, t.c] {
-                let vk = quant_v(p, t.uv);
+                let vk = quant_v(p, mk);
                 let list = v_planes.entry(vk).or_default();
                 if !list.iter().any(|&(existing_pk, _, _)| existing_pk == pk) {
                     list.push((pk, fn_u, p_area));
@@ -740,13 +753,13 @@ impl Mesh {
 
         // Pass 3: Compute area^power weighted normal per vertex (normalized against max local area to avoid underflow)
         for (ti, t) in self.tris.iter_mut().enumerate() {
-            let Some((_, face_n)) = tri_planes[ti] else {
+            let Some((_, face_n, mk)) = tri_planes[ti] else {
                 continue;
             };
             t.face_normal = face_n;
 
             let weighted_at = |p: Vec3| -> Vec3 {
-                let vk = quant_v(p, t.uv);
+                let vk = quant_v(p, mk);
                 let Some(planes) = v_planes.get(&vk) else {
                     return face_n;
                 };
@@ -864,6 +877,7 @@ impl Mesh {
                                     uv_c: uvc,
                                     is_translucent: t.is_translucent,
                                     tex_id: t.tex_id,
+                                    swatch_id: t.swatch_id,
                                     rigid_bone: t.rigid_bone,
                                     part_tag: t.part_tag,
                                     ao: [1.0; 3],
@@ -1100,6 +1114,7 @@ impl Mesh {
                 uv_c: uc,
                 is_translucent: t.is_translucent,
                 tex_id: t.tex_id,
+                swatch_id: t.swatch_id,
                 rigid_bone: t.rigid_bone,
                 part_tag: t
                     .part_tag

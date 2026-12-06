@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn concave_corner_gets_darker_ao_than_exposed_roof() {
-        let mat = ResolvedMat { uv: Vec2::new(0.5, 0.5), is_translucent: false };
+        let mat = ResolvedMat { uv: Vec2::new(0.5, 0.5), is_translucent: false, swatch_id: None };
         let mut m = Mesh::new();
         // Floor slab + vertical back wall forming an L-shaped interior corner at y=0.2, z=0.0
         let mut floor = build_box(Vec3::new(4.0, 0.2, 4.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 0.0), 0.0, mat, &FaceMats::default());

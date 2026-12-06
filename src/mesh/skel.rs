@@ -763,6 +763,7 @@ pub fn apply_lbs_skinning(
             uv_c: t.uv_c,
             is_translucent: t.is_translucent,
             tex_id: t.tex_id,
+            swatch_id: t.swatch_id,
             rigid_bone: t.rigid_bone,
             part_tag: t.part_tag,
             ao: t.ao,

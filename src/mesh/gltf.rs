@@ -588,9 +588,10 @@ fn build_gltf_payload(
     let mut materials: Vec<JsonVal> = Vec::new();
     let mut images: Vec<JsonVal> = Vec::new();
     let mut gltf_textures: Vec<JsonVal> = Vec::new();
+    let pal_filter = if palette.has_gradients() { 9729 } else { 9728 };
     let mut gltf_samplers: Vec<JsonVal> = vec![obj(vec![
-        ("magFilter", JsonVal::Int(9728)),
-        ("minFilter", JsonVal::Int(9728)),
+        ("magFilter", JsonVal::Int(pal_filter)),
+        ("minFilter", JsonVal::Int(pal_filter)),
         ("wrapS", JsonVal::Int(33071)),
         ("wrapT", JsonVal::Int(33071)),
     ])];

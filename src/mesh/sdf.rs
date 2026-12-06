@@ -403,6 +403,7 @@ pub fn build_sdf_mesh(prims: &[SdfPrim], res: usize, smooth_normals: bool) -> Me
                 uv_c: mat.uv,
                 is_translucent: mat.is_translucent,
                 tex_id: None,
+                swatch_id: mat.swatch_id,
                 rigid_bone: None,
                 part_tag: None,
                 ao: [1.0; 3],
@@ -483,8 +484,8 @@ mod tests {
 
     #[test]
     fn sdf_metaball_smooth_union_and_paint() {
-        let m1 = ResolvedMat { uv: Vec2::new(0.2, 0.2), is_translucent: false };
-        let m2 = ResolvedMat { uv: Vec2::new(0.7, 0.7), is_translucent: false };
+        let m1 = ResolvedMat { uv: Vec2::new(0.2, 0.2), is_translucent: false, swatch_id: None };
+        let m2 = ResolvedMat { uv: Vec2::new(0.7, 0.7), is_translucent: false, swatch_id: None };
         let prims = vec![
             SdfPrim {
                 shape: SdfShape::Sphere { center: Vec3::new(-0.3, 0.5, 0.0), radius: 0.4 },

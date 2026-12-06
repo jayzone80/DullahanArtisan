@@ -152,7 +152,7 @@ pub fn build_terrain_mesh(
     // Resolve palette swatches for the 4 splat channels + skirt + optional sea water
     let fallback_mat = palette
         .resolve_mat("cell:0,0")
-        .unwrap_or(ResolvedMat { uv: crate::common::math::Vec2::new(0.5, 0.5), is_translucent: false });
+        .unwrap_or(ResolvedMat { uv: crate::common::math::Vec2::new(0.5, 0.5), is_translucent: false, swatch_id: None });
     let ch_mats: [ResolvedMat; 4] = [
         palette.resolve_mat(&terrain.channel_mats[0]).unwrap_or(fallback_mat),
         palette.resolve_mat(&terrain.channel_mats[1]).unwrap_or(fallback_mat),

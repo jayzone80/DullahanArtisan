@@ -104,6 +104,8 @@ impl Plane {
                         plane: poly.plane,
                         uv: poly.uv,
                         is_translucent: poly.is_translucent,
+                        tex_id: poly.tex_id,
+                        swatch_id: poly.swatch_id,
                     })
                 } else {
                     None
@@ -114,6 +116,8 @@ impl Plane {
                         plane: poly.plane,
                         uv: poly.uv,
                         is_translucent: poly.is_translucent,
+                        tex_id: poly.tex_id,
+                        swatch_id: poly.swatch_id,
                     })
                 } else {
                     None
@@ -145,6 +149,8 @@ struct Polygon {
     plane: Plane,
     uv: Vec2,
     is_translucent: bool,
+    tex_id: Option<u16>,
+    swatch_id: Option<u16>,
 }
 
 impl Polygon {
@@ -340,6 +346,8 @@ fn mesh_to_polygons(mesh: &Mesh) -> Vec<Polygon> {
                 plane,
                 uv: t.uv,
                 is_translucent: t.is_translucent,
+                tex_id: t.tex_id,
+                swatch_id: t.swatch_id,
             });
         }
     }
@@ -378,7 +386,8 @@ fn polygons_to_mesh(polys: Vec<Polygon>) -> Mesh {
                 uv_b: p.uv,
                 uv_c: p.uv,
                 is_translucent: p.is_translucent,
-                tex_id: None,
+                tex_id: p.tex_id,
+                swatch_id: p.swatch_id,
                 rigid_bone: None,
                 part_tag: None,
                 ao: [1.0; 3],
@@ -486,6 +495,7 @@ struct MatKey {
     uv_y: i32,
     translucent: bool,
     tex_id: Option<u16>,
+    swatch_id: Option<u16>,
 }
 
 struct WTri {
@@ -563,16 +573,28 @@ pub fn simplify_coplanar_mesh(mesh: &Mesh, weld_eps: f32) -> Mesh {
             continue;
         }
         let n = cross / area2;
+        let mk = if t.tex_id.is_some() || t.swatch_id.is_some() {
+            MatKey {
+                uv_x: 0,
+                uv_y: 0,
+                translucent: t.is_translucent,
+                tex_id: t.tex_id,
+                swatch_id: t.swatch_id,
+            }
+        } else {
+            MatKey {
+                uv_x: (t.uv.x * 10000.0).round() as i32,
+                uv_y: (t.uv.y * 10000.0).round() as i32,
+                translucent: t.is_translucent,
+                tex_id: None,
+                swatch_id: None,
+            }
+        };
         wtris.push(WTri {
             v: [ia, ib, ic],
             n,
             area: area2 * 0.5,
-            mat: MatKey {
-                uv_x: (t.uv.x * 10000.0).round() as i32,
-                uv_y: (t.uv.y * 10000.0).round() as i32,
-                translucent: t.is_translucent,
-                tex_id: t.tex_id,
-            },
+            mat: mk,
             orig_idx,
         });
     }
@@ -591,7 +613,7 @@ pub fn simplify_coplanar_mesh(mesh: &Mesh, weld_eps: f32) -> Mesh {
     for &ti in &order {
         let wt = &wtris[ti];
         let mut assigned: Option<usize> = None;
-        if wt.mat.tex_id.is_none() {
+        {
             let nx = (wt.n.x * 16.0).round() as i32;
             let ny = (wt.n.y * 16.0).round() as i32;
             let nz = (wt.n.z * 16.0).round() as i32;
@@ -637,7 +659,7 @@ pub fn simplify_coplanar_mesh(mesh: &Mesh, weld_eps: f32) -> Mesh {
                 tris: vec![ti],
                 total_area: wt.area,
             });
-            if wt.mat.tex_id.is_none() {
+            {
                 let nx = (n.x * 16.0).round() as i32;
                 let ny = (n.y * 16.0).round() as i32;
                 let nz = (n.z * 16.0).round() as i32;
@@ -818,6 +840,7 @@ pub fn simplify_coplanar_mesh(mesh: &Mesh, weld_eps: f32) -> Mesh {
                     uv_c: tmpl.uv,
                     is_translucent: tmpl.is_translucent,
                     tex_id: tmpl.tex_id,
+                    swatch_id: tmpl.swatch_id,
                     rigid_bone: tmpl.rigid_bone,
                     part_tag: tmpl.part_tag,
                     ao: [1.0; 3],
@@ -1398,8 +1421,8 @@ mod tests {
 
     #[test]
     fn csg_subtract_preserves_cutter_material() {
-        let mat_a = ResolvedMat { uv: Vec2::new(0.1, 0.1), is_translucent: false };
-        let mat_b = ResolvedMat { uv: Vec2::new(0.8, 0.8), is_translucent: false };
+        let mat_a = ResolvedMat { uv: Vec2::new(0.1, 0.1), is_translucent: false, swatch_id: None };
+        let mat_b = ResolvedMat { uv: Vec2::new(0.8, 0.8), is_translucent: false, swatch_id: None };
         let mut a = build_box(Vec3::new(2.0, 2.0, 2.0), Vec2::new(1.0, 1.0), Vec2::ZERO, 0.0, mat_a, &FaceMats::default());
         let mut b = build_box(Vec3::new(1.0, 1.0, 3.0), Vec2::new(1.0, 1.0), Vec2::ZERO, 0.0, mat_b, &FaceMats::default());
         a.translate(Vec3::new(0.0, 1.0, 0.0));

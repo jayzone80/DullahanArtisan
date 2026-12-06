@@ -115,25 +115,33 @@ fn cmd_pal(args: &[String]) -> Result<(), String> {
 
     let blend_cnt = pal.swatches.iter().filter(|s| s.is_translucent()).count();
     let em_cnt = pal.swatches.iter().filter(|s| s.is_emissive()).count();
+    let grad_cnt = pal.swatches.iter().filter(|s| s.is_gradient()).count();
+    let used_cells: u32 = pal.swatches.iter().map(|s| s.span_w * s.span_h).sum();
     let max_es = pal.max_emissive_strength();
     let es_tag = if max_es > 1.0 + 1e-4 {
         format!(" max_es={max_es:.2}")
     } else {
         String::new()
     };
+    let grad_tag = if grad_cnt > 0 {
+        format!(" grad={grad_cnt}")
+    } else {
+        String::new()
+    };
     let total_kb = (bc_bytes.len() + orm_bytes.len() + em_bytes.len()) as f64 / 1024.0;
     println!(
-        "OK pal {}x{}@{} ({}x{}) used={}/{} opaque={} blend={} emissive={}{} pngs={:.2}KB -> {}_{{basecolor,orm,emissive}}.png",
+        "OK pal {}x{}@{} ({}x{}) used={}/{} opaque={} blend={} emissive={}{}{} pngs={:.2}KB -> {}_{{basecolor,orm,emissive}}.png",
         pal.cols,
         pal.rows,
         pal.tile_px,
         pal.width,
         pal.height,
-        pal.swatches.len(),
+        used_cells,
         pal.cols * pal.rows,
         pal.swatches.len() - blend_cnt,
         blend_cnt,
         em_cnt,
+        grad_tag,
         es_tag,
         total_kb,
         prefix
@@ -1363,9 +1371,11 @@ fn cmd_spec(args: &[String]) -> Result<(), String> {
         println!(
             r#"=== PAL (.pal) ===
 Header: grid <C>x<R>@<tilePx> [bg=#RRGGBB] [emit_strength=1]   (or shorthand: grid 8@16 / 8x16)
-Swatch: <name> <#RGB|#RRGGBB|#RRGGBBAA> [rough=.88] [metal=0] [emissive=-|#hex|1[*strength]] [ao=1] [es=1] [at=c,r]
+Swatch: <name> <#hex[>#hex...]> [rough=.88] [metal=0] [emissive=-|#hex|1[*strength]] [ao=1] [es=1] [span=N|WxH] [dir=h|v] [at=c,r]
 Output: <prefix>_basecolor.png (RGBA sRGB), <prefix>_orm.png (R=AO G=Rough B=Metal), <prefix>_emissive.png (RGB)
 Note:   #RRGGBBAA with alpha<FF auto-routes triangles into an optional 2nd BLEND draw call.
+        Multi-stop gradients (#c0>#c1[>#c2...], plus optional '>' ramps on rough/metal/emissive/ao) span 1+ cells
+        (span=2|3 or span=WxH, dir=h|v) and auto-enable smooth LINEAR glTF sampling (+0.5px inset, zero tile bleed).
         HDR emissive multipliers (#hex*4.5 or es=4.5 / emit_strength=4.5) emit glTF KHR_materials_emissive_strength
         with the palette max strength and linear-scale _emissive.png texels to preserve 1 draw call.
 "#
@@ -1429,7 +1439,9 @@ Universal flags:
   r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/sweep/skin/hull/ter)
   m=x|y|z|xz  sm=0|1|w (crease-aware smooth)  wn=1|2..12 (face-weighted normals for crisp 1-seg bevels!)
   subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases & <=120 deg patch corners)
-  uv=<band|v0..v1|u0,v0,u1,v1>  uvs=su[,sv]  uvo=ou,ov  uvr=deg  (for PBR tex/band mapped primitives)
+  grad=[-]x|y|z|r[:t0..t1]|none               (projects gradient swatches; auto +Y on prims, shared bbox on grp/use)
+  uv=<box[:scale]|world[:scale]|local[:scale]|band|v0..v1|u0,v0,u1,v1>  boxuv=<scale>  uvs=su[,sv]  uvo=ou,ov  uvr=deg
+      (Blender-style 6-axis box UV unwrap on prims, grp, csg, hull, skin; world mode aligns bricks/stones seamlessly!)
   shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m

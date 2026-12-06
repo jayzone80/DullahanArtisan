@@ -1778,6 +1778,7 @@ mod tests {
         ResolvedMat {
             uv: Vec2::new(0.5, 0.5),
             is_translucent: false,
+            swatch_id: None,
         }
     }
 

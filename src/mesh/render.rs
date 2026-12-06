@@ -404,6 +404,23 @@ fn shade_pbr(
         } else {
             (Vec3::splat(0.5), 1.0, 1.0, 0.85, 0.0, Vec3::ZERO, base_n)
         }
+    } else if palette.has_gradients() {
+        let bc = palette.sample_basecolor_bilinear(uv);
+        let orm = palette.sample_orm_bilinear(uv);
+        let em = palette.sample_emissive_linear_bilinear(uv);
+        (
+            Vec3::new(
+                srgb_to_linear(bc[0]),
+                srgb_to_linear(bc[1]),
+                srgb_to_linear(bc[2]),
+            ),
+            bc[3],
+            orm[0],
+            orm[1].clamp(0.06, 1.0),
+            orm[2].clamp(0.0, 1.0),
+            Vec3::new(em[0], em[1], em[2]),
+            base_n,
+        )
     } else {
         let bc = palette.sample_basecolor_nearest(uv);
         let orm = palette.sample_orm_nearest(uv);

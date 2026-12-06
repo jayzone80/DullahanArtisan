@@ -1,0 +1,39 @@
+# Stylized Courtyard & Garden Shared PBR Palette (with Multi-Cell Gradient Swatches)
+# 8x4 grid @ 16px = 128x64px atlas (~1-2 KB PNG) with smooth bilinear gradient strips!
+grid 8x4@16 bg=#1b1f24
+
+# --- Row 0-1: Multi-Cell Smooth Gradient Swatches (auto-projected +Y or via grad=...) ---
+# Tree bark: deep shaded roots -> warm mid bark -> sunlit upper bark (32px strip)
+bark_grad       #342014>#5e3b24>#8c5e3c    0.94>0.82  0.00  -  1.0  span=2
+# Lush spring broadleaf canopy: forest shadow -> vibrant emerald -> sun-kissed lime (48px strip)
+canopy_spring   #1d4a26>#3c8030>#92cc44    0.88>0.68  0.00  -  1.0  span=3
+# Stylized weathered rocks: mossy dark base -> cool slate -> sunlit pale limestone (32px strip)
+rock_grad       #363c44>#6a727b>#adb2b6    0.94>0.78  0.00  -  1.0  span=2
+# Warm autumn maple canopy: deep russet -> burnt orange -> sunlit gold (48px strip)
+canopy_autumn   #6b2218>#c45020>#f2b83a    0.86>0.66  0.00  -  1.0  span=3
+# Cool evergreen pine canopy: deep spruce -> forest pine -> sage tips (32px strip)
+pine_grad       #163832>#2d664a>#62a468    0.88>0.72  0.00  -  1.0  span=2
+# Lush lawn & grass blades: rich clover shadow -> sunlit meadow green (32px strip)
+grass_grad      #2a5422>#528c30>#8ec246    0.90>0.74  0.00  -  1.0  span=2
+# Diorama soil & earth cutaway: dark loam -> warm terracotta clay (32px strip)
+soil_grad       #302117>#583d2a>#7a593f    0.95>0.86  0.00  -  1.0  span=2
+
+# --- Row 2: Architectural Gradients + HDR Emissive Lantern Gradient ---
+# Limestone coping, arch voussoirs & stepping stones: shaded base -> sunlit cream stone
+stone_trim_grad #59534b>#8d8478>#cac0b2    0.90>0.76  0.00  -  1.0  span=2
+# Warm garden lantern glass: deep amber -> glowing gold -> bright core (HDR emissive ramp!)
+lantern_glow    #ff8822>#ffd85c>#fff5c8    0.30       0.00  #ff7816*1.6>#ffd65a*3.0>#fff2b8*4.0  1.0  span=2
+# Aged oak timber: shadowed base -> warm honey wood
+wood_grad       #452d1d>#764f32>#9d6d46    0.86>0.72  0.00  -  1.0  span=2
+
+# --- Flat Swatches (for `.tex` stylized brick baking + small accents) ---
+brick_a         #a84b36    0.86  0.00  -
+brick_b         #be5d3d    0.84  0.00  -
+brick_c         #8f3e2e    0.88  0.00  -
+brick_ochre     #c47846    0.85  0.00  -
+mortar_warm     #b6aa98    0.96  0.00  -
+iron_dark       #2c3036    0.42  0.88  -
+iron_brass      #c49a48    0.34  0.90  -
+flower_coral    #e85d52    0.72  0.00  -
+flower_gold     #f0c43c    0.70  0.00  -
+flower_lavender #a678d4    0.74  0.00  -

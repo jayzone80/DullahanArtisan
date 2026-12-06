@@ -19,6 +19,7 @@ struct FaceMeta {
     uv: Vec2,
     is_translucent: bool,
     tex_id: Option<u16>,
+    swatch_id: Option<u16>,
     rigid_bone: Option<u16>,
     part_tag: Option<u16>,
 }
@@ -29,15 +30,27 @@ struct MatKey {
     uv_y: i32,
     translucent: bool,
     tex_id: Option<u16>,
+    swatch_id: Option<u16>,
 }
 
 impl FaceMeta {
     fn key(self) -> MatKey {
-        MatKey {
-            uv_x: (self.uv.x * 10000.0).round() as i32,
-            uv_y: (self.uv.y * 10000.0).round() as i32,
-            translucent: self.is_translucent,
-            tex_id: self.tex_id,
+        if self.tex_id.is_some() || self.swatch_id.is_some() {
+            MatKey {
+                uv_x: 0,
+                uv_y: 0,
+                translucent: self.is_translucent,
+                tex_id: self.tex_id,
+                swatch_id: self.swatch_id,
+            }
+        } else {
+            MatKey {
+                uv_x: (self.uv.x * 10000.0).round() as i32,
+                uv_y: (self.uv.y * 10000.0).round() as i32,
+                translucent: self.is_translucent,
+                tex_id: None,
+                swatch_id: None,
+            }
         }
     }
 }
@@ -45,6 +58,7 @@ impl FaceMeta {
 #[derive(Clone)]
 struct PolyFace {
     verts: Vec<usize>,
+    uvs: Vec<Vec2>,
     meta: FaceMeta,
 }
 
@@ -73,21 +87,27 @@ fn face_normal(verts: &[Vec3], f: &[usize]) -> Vec3 {
 
 fn try_merge_tri_pair(
     t0: [usize; 3],
+    uv0: [Vec2; 3],
     t1: [usize; 3],
+    uv1: [Vec2; 3],
     verts: &[Vec3],
     n0: Vec3,
-) -> Option<Vec<usize>> {
+) -> Option<(Vec<usize>, Vec<Vec2>)> {
     // Find shared opposite directed edge (u -> v in t0, v -> u in t1)
     for i in 0..3 {
         let u = t0[i];
         let v = t0[(i + 1) % 3];
         let opp0 = t0[(i + 2) % 3];
+        let uv_u = uv0[i];
+        let uv_v = uv0[(i + 1) % 3];
+        let uv_o0 = uv0[(i + 2) % 3];
         for j in 0..3 {
             if t1[j] == v && t1[(j + 1) % 3] == u {
                 let opp1 = t1[(j + 2) % 3];
                 if opp0 == opp1 {
                     return None;
                 }
+                let uv_o1 = uv1[(j + 2) % 3];
                 // Candidate CCW quad: (u, opp1, v, opp0)
                 let q = [u, opp1, v, opp0];
                 // Verify strict convexity relative to n0
@@ -99,7 +119,7 @@ fn try_merge_tri_pair(
                         return None;
                     }
                 }
-                return Some(q.to_vec());
+                return Some((q.to_vec(), vec![uv_u, uv_o1, uv_v, uv_o0]));
             }
         }
     }
@@ -144,6 +164,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
 
     struct ITri {
         v: [usize; 3],
+        uv: [Vec2; 3],
         n: Vec3,
         meta: FaceMeta,
     }
@@ -161,11 +182,13 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         }
         itris.push(ITri {
             v: [ia, ib, ic],
+            uv: [t.uv, t.uv_b, t.uv_c],
             n,
             meta: FaceMeta {
                 uv: t.uv,
                 is_translucent: t.is_translucent,
                 tex_id: t.tex_id,
+                swatch_id: t.swatch_id,
                 rigid_bone: t.rigid_bone,
                 part_tag: t.part_tag,
             },
@@ -212,10 +235,17 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
             && itris[i].n.dot(itris[i + 1].n) > 0.75
         {
             let n_avg = (itris[i].n + itris[i + 1].n).normalized();
-            if let Some(q) = try_merge_tri_pair(itris[i].v, itris[i + 1].v, &verts, n_avg) {
+            if let Some((q, quvs)) = try_merge_tri_pair(
+                itris[i].v,
+                itris[i].uv,
+                itris[i + 1].v,
+                itris[i + 1].uv,
+                &verts,
+                n_avg,
+            ) {
                 used[i] = true;
                 used[i + 1] = true;
-                faces.push(PolyFace { verts: q, meta: itris[i].meta });
+                faces.push(PolyFace { verts: q, uvs: quvs, meta: itris[i].meta });
                 i += 2;
                 continue;
             }
@@ -248,10 +278,17 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     && itris[ti].n.dot(itris[ni].n) > 0.75
                 {
                     let n_avg = (itris[ti].n + itris[ni].n).normalized();
-                    if let Some(q) = try_merge_tri_pair(itris[ti].v, itris[ni].v, &verts, n_avg) {
+                    if let Some((q, quvs)) = try_merge_tri_pair(
+                        itris[ti].v,
+                        itris[ti].uv,
+                        itris[ni].v,
+                        itris[ni].uv,
+                        &verts,
+                        n_avg,
+                    ) {
                         used[ti] = true;
                         used[ni] = true;
-                        faces.push(PolyFace { verts: q, meta: itris[ti].meta });
+                        faces.push(PolyFace { verts: q, uvs: quvs, meta: itris[ti].meta });
                         merged = true;
                         break;
                     }
@@ -262,6 +299,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
             used[ti] = true;
             faces.push(PolyFace {
                 verts: itris[ti].v.to_vec(),
+                uvs: itris[ti].uv.to_vec(),
                 meta: itris[ti].meta,
             });
         }
@@ -410,22 +448,33 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         let edge_base = new_verts.len();
         new_verts.extend_from_slice(&edge_pts);
 
-        // Emit subdivided child quads and propagate creases onto split child edges
+        // Emit subdivided child quads (interpolating per-corner UVs cleanly) and propagate creases onto split child edges
         let mut next_faces: Vec<PolyFace> = Vec::with_capacity(f_cnt * 4);
         let mut next_creased: HashSet<(usize, usize)> = HashSet::new();
         for (fi, f) in faces.iter().enumerate() {
             let m = f.verts.len();
             let fp_idx = face_base + fi;
+            let mut uv_sum = Vec2::ZERO;
+            for &u in &f.uvs {
+                uv_sum = Vec2::new(uv_sum.x + u.x, uv_sum.y + u.y);
+            }
+            let fp_uv = Vec2::new(uv_sum.x / m as f32, uv_sum.y / m as f32);
             for k in 0..m {
                 let v_curr = f.verts[k];
                 let v_next = f.verts[(k + 1) % m];
                 let v_prev = f.verts[(k + m - 1) % m];
+                let uv_curr = f.uvs[k];
+                let uv_next = f.uvs[(k + 1) % m];
+                let uv_prev = f.uvs[(k + m - 1) % m];
+                let uv_en = Vec2::new((uv_curr.x + uv_next.x) * 0.5, (uv_curr.y + uv_next.y) * 0.5);
+                let uv_ep = Vec2::new((uv_prev.x + uv_curr.x) * 0.5, (uv_prev.y + uv_curr.y) * 0.5);
                 let en_id = edge_id_map[&norm_edge(v_curr, v_next)];
                 let ep_id = edge_id_map[&norm_edge(v_prev, v_curr)];
                 let en_v = edge_base + en_id;
                 let ep_v = edge_base + ep_id;
                 next_faces.push(PolyFace {
                     verts: vec![v_curr, en_v, fp_idx, ep_v],
+                    uvs: vec![uv_curr, uv_en, fp_uv, uv_ep],
                     meta: f.meta,
                 });
                 if edge_is_creased[en_id] {
@@ -450,14 +499,18 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
             let b = verts[f.verts[1]];
             let c = verts[f.verts[2]];
             let d = verts[f.verts[3]];
+            let ua = f.uvs[0];
+            let ub = f.uvs[1];
+            let uc = f.uvs[2];
+            let ud = f.uvs[3];
             let d_ac = (c - a).len_sq();
             let d_bd = (d - b).len_sq();
             let pairs = if d_ac <= d_bd {
-                [(a, b, c), (a, c, d)]
+                [((a, ua), (b, ub), (c, uc)), ((a, ua), (c, uc), (d, ud))]
             } else {
-                [(a, b, d), (b, c, d)]
+                [((a, ua), (b, ub), (d, ud)), ((b, ub), (c, uc), (d, ud))]
             };
-            for (p0, p1, p2) in pairs {
+            for ((p0, u0), (p1, u1), (p2, u2)) in pairs {
                 let cr = (p1 - p0).cross(p2 - p0);
                 let l = cr.len();
                 if l < 1e-10 {
@@ -472,11 +525,12 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     nb: n,
                     nc: n,
                     face_normal: n,
-                    uv: f.meta.uv,
-                    uv_b: f.meta.uv,
-                    uv_c: f.meta.uv,
+                    uv: u0,
+                    uv_b: u1,
+                    uv_c: u2,
                     is_translucent: f.meta.is_translucent,
                     tex_id: f.meta.tex_id,
+                    swatch_id: f.meta.swatch_id,
                     rigid_bone: f.meta.rigid_bone,
                     part_tag: f.meta.part_tag,
                     ao: [1.0; 3],
@@ -484,9 +538,12 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
             }
         } else if f.verts.len() >= 3 {
             let p0 = verts[f.verts[0]];
+            let u0 = f.uvs[0];
             for k in 1..(f.verts.len() - 1) {
                 let p1 = verts[f.verts[k]];
                 let p2 = verts[f.verts[k + 1]];
+                let u1 = f.uvs[k];
+                let u2 = f.uvs[k + 1];
                 let cr = (p1 - p0).cross(p2 - p0);
                 let l = cr.len();
                 if l < 1e-10 {
@@ -501,11 +558,12 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     nb: n,
                     nc: n,
                     face_normal: n,
-                    uv: f.meta.uv,
-                    uv_b: f.meta.uv,
-                    uv_c: f.meta.uv,
+                    uv: u0,
+                    uv_b: u1,
+                    uv_c: u2,
                     is_translucent: f.meta.is_translucent,
                     tex_id: f.meta.tex_id,
+                    swatch_id: f.meta.swatch_id,
                     rigid_bone: f.meta.rigid_bone,
                     part_tag: f.meta.part_tag,
                     ao: [1.0; 3],

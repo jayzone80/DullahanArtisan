@@ -118,6 +118,38 @@ struct CurveRepeatSpec {
     align: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GradAxis {
+    None,
+    PosX,
+    NegX,
+    PosY,
+    NegY,
+    PosZ,
+    NegZ,
+    RadOut,
+    RadIn,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GradSpec {
+    axis: GradAxis,
+    t0: f32,
+    t1: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoxUvSpace {
+    World,
+    Local,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BoxUvSpec {
+    space: BoxUvSpace,
+    scale: Vec2,
+}
+
 #[derive(Debug, Clone)]
 struct CommonFlags {
     rot: Vec3,
@@ -136,6 +168,8 @@ struct CommonFlags {
     repeat: Option<RepeatSpec>,
     radial: Option<RadialSpec>,
     curve_repeat: Option<CurveRepeatSpec>,
+    grad: Option<GradSpec>,
+    box_uv: Option<BoxUvSpec>,
     face_colors: Vec<(String, String)>,
     color_overrides: HashMap<String, String>,
     extras: HashMap<String, String>,
@@ -160,6 +194,8 @@ impl Default for CommonFlags {
             repeat: None,
             radial: None,
             curve_repeat: None,
+            grad: None,
+            box_uv: None,
             face_colors: Vec::new(),
             color_overrides: HashMap::new(),
             extras: HashMap::new(),
@@ -1010,6 +1046,30 @@ impl<'a> EvalCtx<'a> {
         None
     }
 
+    fn resolve_any_mat(
+        &self,
+        raw: &str,
+        overrides: &HashMap<String, String>,
+        lineno: usize,
+    ) -> Result<(ResolvedMat, Option<(u16, Option<TexBand>)>), String> {
+        let tex_binding = self.resolve_tex_or_band(raw, overrides);
+        let mat = if let Some((tid, _)) = tex_binding {
+            let is_blend = self
+                .textures
+                .get(tid as usize)
+                .map(|tm| matches!(tm.alpha_mode, TexAlphaMode::Blend))
+                .unwrap_or(false);
+            ResolvedMat {
+                uv: Vec2::new(0.5, 0.5),
+                is_translucent: is_blend,
+                swatch_id: None,
+            }
+        } else {
+            self.resolve_mat_name(raw, overrides, lineno)?
+        };
+        Ok((mat, tex_binding))
+    }
+
     fn resolve_mat_name(
         &self,
         raw: &str,
@@ -1531,10 +1591,24 @@ impl<'a> EvalCtx<'a> {
                 let (tag, pos, grp_mat, flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let mat_str = grp_mat.as_deref().or(inherited_mat).unwrap_or("cell:0,0");
-                let hull_mat = self.resolve_mat_name(mat_str, overrides, lineno)?;
+                let (hull_mat, tex_binding) = self.resolve_any_mat(mat_str, overrides, lineno)?;
                 let bev = self.opt_f32(&flags, "bev", 0.0, lineno)?;
-                let child_mesh =
+                let mut child_mesh =
                     self.eval_hull_block(&body, hull_mat, bev, overrides, depth + 1, lineno)?;
+                if let Some((tid, band_opt)) = tex_binding {
+                    for t in &mut child_mesh.tris {
+                        t.tex_id = Some(tid);
+                    }
+                    if !matches!(flags.box_uv, Some(BoxUvSpec { space: BoxUvSpace::World, .. })) {
+                        if let Some(bspec) = flags.box_uv {
+                            apply_box_uvs_slice(&mut child_mesh.tris, self.textures, Some(tid), bspec, &flags, &self.env, lineno)?;
+                        } else {
+                            self.apply_tex_uvs(&mut child_mesh, "hull", tid, band_opt, &flags, lineno)?;
+                        }
+                    }
+                }
+                apply_grad_to_mesh(&mut child_mesh, self.palette, flags.grad, true);
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1546,6 +1620,12 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        let def_tid = tex_binding.map(|(tid, _)| tid);
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1558,12 +1638,26 @@ impl<'a> EvalCtx<'a> {
                 let mat_str = grp_mat.as_deref().or(inherited_mat).ok_or_else(|| {
                     format!("line {lineno}: 'skin' requires a material swatch name")
                 })?;
-                let base_mat = self.resolve_mat_name(mat_str, overrides, lineno)?;
+                let (base_mat, tex_binding) = self.resolve_any_mat(mat_str, overrides, lineno)?;
                 let mut fc = FaceMats::default();
                 for (fk, mv) in &flags.face_colors {
                     fc.map.insert(fk.clone(), self.resolve_mat_name(mv, overrides, lineno)?);
                 }
-                let child_mesh = self.eval_skin_block(&body, base_mat, &fc, &flags, overrides, lineno)?;
+                let mut child_mesh = self.eval_skin_block(&body, base_mat, &fc, &flags, overrides, lineno)?;
+                if let Some((tid, band_opt)) = tex_binding {
+                    for t in &mut child_mesh.tris {
+                        t.tex_id = Some(tid);
+                    }
+                    if !matches!(flags.box_uv, Some(BoxUvSpec { space: BoxUvSpace::World, .. })) {
+                        if let Some(bspec) = flags.box_uv {
+                            apply_box_uvs_slice(&mut child_mesh.tris, self.textures, Some(tid), bspec, &flags, &self.env, lineno)?;
+                        } else {
+                            self.apply_tex_uvs(&mut child_mesh, "skin", tid, band_opt, &flags, lineno)?;
+                        }
+                    }
+                }
+                apply_grad_to_mesh(&mut child_mesh, self.palette, flags.grad, true);
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1575,6 +1669,12 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        let def_tid = tex_binding.map(|(tid, _)| tid);
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1585,12 +1685,27 @@ impl<'a> EvalCtx<'a> {
                 let (tag, pos, grp_mat, flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let child_mat = grp_mat.as_deref().or(inherited_mat);
+                let hdr_tex = child_mat.and_then(|m| self.resolve_tex_or_band(m, overrides));
                 let simplify = self.opt_bool(&flags, "simplify", true);
                 let weld = self
                     .opt_f32(&flags, "weld", 1e-4, lineno)?
                     .clamp(1e-6, 1e-2);
-                let child_mesh =
+                let mut child_mesh =
                     self.eval_csg_block(&body, child_mat, overrides, depth + 1, simplify, weld)?;
+                let has_tex = child_mesh.tris.iter().any(|t| t.tex_id.is_some());
+                if has_tex {
+                    if let Some(bspec) = flags.box_uv {
+                        if bspec.space == BoxUvSpace::Local {
+                            apply_box_uvs_slice(&mut child_mesh.tris, self.textures, None, bspec, &flags, &self.env, lineno)?;
+                        }
+                    } else {
+                        // CSG BSP splits flatten per-vertex UVs, so automatically apply clean box UV projection to textured CSG faces!
+                        let auto_box = BoxUvSpec { space: BoxUvSpace::World, scale: Vec2::new(1.0, 1.0) };
+                        apply_box_uvs_slice(&mut child_mesh.tris, self.textures, None, auto_box, &flags, &self.env, lineno)?;
+                    }
+                }
+                apply_grad_to_mesh(&mut child_mesh, self.palette, flags.grad, true);
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1602,6 +1717,12 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        let def_tid = hdr_tex.map(|(tid, _)| tid);
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1625,10 +1746,12 @@ impl<'a> EvalCtx<'a> {
                     .iter()
                     .any(|t| matches!(t.to_ascii_lowercase().as_str(), "sm=0" | "sm=false" | "smooth=0"));
                 let smooth = !explicit_flat;
-                let child_mesh = self.eval_sdf_block(&body, child_mat, overrides, res, smooth)?;
+                let mut child_mesh = self.eval_sdf_block(&body, child_mat, overrides, res, smooth)?;
                 if smooth && !flags.mirror.is_empty() {
                     flags.smooth = true;
                 }
+                apply_grad_to_mesh(&mut child_mesh, self.palette, flags.grad, true);
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1640,6 +1763,11 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, None, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 self.part_count += 1;
                 i = next_i;
                 continue;
@@ -1650,7 +1778,18 @@ impl<'a> EvalCtx<'a> {
                 let (tag, pos, grp_mat, flags) =
                     self.parse_grp_header(&line.tokens[1..], lineno)?;
                 let child_mat = grp_mat.as_deref().or(inherited_mat);
-                let child_mesh = self.eval_lines(&body, child_mat, overrides, depth + 1)?;
+                let hdr_tex = child_mat.and_then(|m| self.resolve_tex_or_band(m, overrides));
+                let mut child_mesh = self.eval_lines(&body, child_mat, overrides, depth + 1)?;
+                if let Some(gspec) = flags.grad {
+                    apply_grad_to_mesh(&mut child_mesh, self.palette, Some(gspec), false);
+                }
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::Local {
+                        let def_tid = hdr_tex.map(|(tid, _)| tid);
+                        apply_box_uvs_slice(&mut child_mesh.tris, self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1662,6 +1801,12 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        let def_tid = hdr_tex.map(|(tid, _)| tid);
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 i = next_i;
                 continue;
             }
@@ -1713,7 +1858,16 @@ impl<'a> EvalCtx<'a> {
                 };
                 let eval_res = self.eval_lines(body_ref, inherited_mat, &merged_ov, depth + 1);
                 self.env = saved_env;
-                let child_mesh = eval_res?;
+                let mut child_mesh = eval_res?;
+                if let Some(gspec) = flags.grad {
+                    apply_grad_to_mesh(&mut child_mesh, self.palette, Some(gspec), false);
+                }
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::Local {
+                        apply_box_uvs_slice(&mut child_mesh.tris, self.textures, None, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
+                let emit_start = out.tris.len();
                 finalize_and_emit(
                     &mut out,
                     child_mesh,
@@ -1725,6 +1879,11 @@ impl<'a> EvalCtx<'a> {
                     self.bone_map,
                     lineno,
                 )?;
+                if let Some(bspec) = flags.box_uv {
+                    if bspec.space == BoxUvSpace::World {
+                        apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, None, bspec, &flags, &self.env, lineno)?;
+                    }
+                }
                 i += 1;
                 continue;
             }
@@ -2769,17 +2928,7 @@ impl<'a> EvalCtx<'a> {
             (pos_args[0].as_str(), &pos_args[1..])
         };
 
-        let tex_binding = self.resolve_tex_or_band(mat_str, overrides);
-        let mat = if let Some((tid, _)) = tex_binding {
-            let is_blend = self
-                .textures
-                .get(tid as usize)
-                .map(|tm| matches!(tm.alpha_mode, TexAlphaMode::Blend))
-                .unwrap_or(false);
-            ResolvedMat { uv: Vec2::new(0.5, 0.5), is_translucent: is_blend }
-        } else {
-            self.resolve_mat_name(mat_str, overrides, lineno)?
-        };
+        let (mat, tex_binding) = self.resolve_any_mat(mat_str, overrides, lineno)?;
         let mut fc = FaceMats::default();
         for (face_k, mat_v) in &flags.face_colors {
             fc.map
@@ -3201,11 +3350,26 @@ impl<'a> EvalCtx<'a> {
         };
 
         if let Some((tid, band_opt)) = tex_binding {
+            for t in &mut local.tris {
+                t.tex_id = Some(tid);
+            }
             if op != "quad" {
-                self.apply_tex_uvs(&mut local, op, tid, band_opt, &flags, lineno)?;
+                match flags.box_uv {
+                    Some(bspec @ BoxUvSpec { space: BoxUvSpace::Local, .. }) => {
+                        apply_box_uvs_slice(&mut local.tris, self.textures, Some(tid), bspec, &flags, &self.env, lineno)?;
+                    }
+                    Some(BoxUvSpec { space: BoxUvSpace::World, .. }) => {
+                        // Deferred until after placement so world-space bricks/stones align seamlessly across adjacent parts!
+                    }
+                    None => {
+                        self.apply_tex_uvs(&mut local, op, tid, band_opt, &flags, lineno)?;
+                    }
+                }
             }
         }
+        apply_grad_to_mesh(&mut local, self.palette, flags.grad, true);
 
+        let emit_start = out.tris.len();
         finalize_and_emit(
             out,
             local,
@@ -3217,6 +3381,12 @@ impl<'a> EvalCtx<'a> {
             self.bone_map,
             lineno,
         )?;
+        if let Some(bspec) = flags.box_uv {
+            if bspec.space == BoxUvSpace::World {
+                let def_tid = tex_binding.map(|(tid, _)| tid);
+                apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, def_tid, bspec, &flags, &self.env, lineno)?;
+            }
+        }
         Ok(())
     }
 
@@ -4172,6 +4342,30 @@ fn parse_flags(tokens: &[String], env: &ExprEnv, lineno: usize) -> Result<Common
                     start_deg,
                 });
             }
+            "grad" | "gradient" => {
+                f.grad = Some(parse_grad_spec(v, env, lineno)?);
+            }
+            "boxuv" => {
+                let sc = parse_vec2_or_scalar_env(v, env, lineno)?;
+                f.box_uv = Some(BoxUvSpec {
+                    space: BoxUvSpace::World,
+                    scale: sc,
+                });
+            }
+            "uvproj" => {
+                if let Some(bspec) = try_parse_box_uv_spec(v, env, lineno)? {
+                    f.box_uv = Some(bspec);
+                } else {
+                    f.extras.insert(k.to_string(), v.to_string());
+                }
+            }
+            "uv" => {
+                if let Some(bspec) = try_parse_box_uv_spec(v, env, lineno)? {
+                    f.box_uv = Some(bspec);
+                } else {
+                    f.extras.insert(k.to_string(), v.to_string());
+                }
+            }
             "fc" => {
                 for pair in v.split(',') {
                     if let Some((fk, mv)) = pair.split_once(':') {
@@ -4193,6 +4387,309 @@ fn parse_flags(tokens: &[String], env: &ExprEnv, lineno: usize) -> Result<Common
         }
     }
     Ok(f)
+}
+
+fn parse_vec2_or_scalar_env(s: &str, env: &ExprEnv, lineno: usize) -> Result<Vec2, String> {
+    let vals = env.eval_list_f32(s).map_err(|e| format!("line {lineno}: {e}"))?;
+    match vals.as_slice() {
+        [u] => Ok(Vec2::new(*u, *u)),
+        [a, b] => Ok(Vec2::new(*a, *b)),
+        _ => Err(format!("line {lineno}: expected scalar or sx,sy in '{s}'")),
+    }
+}
+
+/// Parse `grad=[-]x|y|z|r[:t0..t1]` or `grad=none|flat|off`.
+fn parse_grad_spec(v: &str, env: &ExprEnv, lineno: usize) -> Result<GradSpec, String> {
+    let (axis_str, range_opt) = match v.split_once(':') {
+        Some((a, r)) => (a.trim(), Some(r.trim())),
+        None => (v.trim(), None),
+    };
+    let axis = match axis_str.to_ascii_lowercase().as_str() {
+        "none" | "flat" | "off" | "0" => GradAxis::None,
+        "y" | "+y" | "up" | "v" => GradAxis::PosY,
+        "-y" | "down" => GradAxis::NegY,
+        "x" | "+x" => GradAxis::PosX,
+        "-x" => GradAxis::NegX,
+        "z" | "+z" => GradAxis::PosZ,
+        "-z" => GradAxis::NegZ,
+        "r" | "+r" | "rad" | "radial" => GradAxis::RadOut,
+        "-r" | "-rad" | "-radial" => GradAxis::RadIn,
+        _ => {
+            return Err(format!(
+                "line {lineno}: unknown grad axis '{axis_str}' (use [-]x|y|z|r[:t0..t1] or none)"
+            ))
+        }
+    };
+    let (t0, t1) = if let Some(rstr) = range_opt {
+        if let Some((a, b)) = rstr.split_once("..") {
+            let v0 = env.eval_f32(a.trim()).map_err(|e| format!("line {lineno}: {e}"))?;
+            let v1 = env.eval_f32(b.trim()).map_err(|e| format!("line {lineno}: {e}"))?;
+            (v0.clamp(0.0, 1.0), v1.clamp(0.0, 1.0))
+        } else {
+            return Err(format!(
+                "line {lineno}: grad range expects t0..t1 (e.g. grad=y:0.2..0.9), got '{rstr}'"
+            ));
+        }
+    } else {
+        (0.0, 1.0)
+    };
+    Ok(GradSpec { axis, t0, t1 })
+}
+
+/// Parse `uv=box[:scale]`, `uv=world[:scale]`, `uv=local[:scale]`, `uv=cube[:scale]` (returns `Ok(None)` if not a box mode).
+fn try_parse_box_uv_spec(v: &str, env: &ExprEnv, lineno: usize) -> Result<Option<BoxUvSpec>, String> {
+    let (mode_str, scale_opt) = match v.split_once(':') {
+        Some((m, s)) => (m.trim(), Some(s.trim())),
+        None => (v.trim(), None),
+    };
+    let space = match mode_str.to_ascii_lowercase().as_str() {
+        "box" | "cube" | "world" => BoxUvSpace::World,
+        "local" | "box_local" | "lbox" => BoxUvSpace::Local,
+        _ => return Ok(None),
+    };
+    let scale = if let Some(sstr) = scale_opt {
+        parse_vec2_or_scalar_env(sstr, env, lineno)?
+    } else {
+        Vec2::new(1.0, 1.0)
+    };
+    Ok(Some(BoxUvSpec { space, scale }))
+}
+
+/// Project gradient-swatch triangles along `spec` (or automatic `+Y` when `auto_default == true`).
+/// Non-gradient swatches and `tex` materials are untouched.
+fn apply_grad_to_mesh(mesh: &mut Mesh, palette: &Palette, explicit: Option<GradSpec>, auto_default: bool) {
+    if mesh.tris.is_empty() || !palette.has_gradients() {
+        return;
+    }
+    let spec = match explicit {
+        Some(s) if s.axis == GradAxis::None => {
+            // Reset any gradient swatches to their midpoint UV
+            for t in &mut mesh.tris {
+                if t.tex_id.is_none() {
+                    if let Some(sid) = t.swatch_id {
+                        if let Some(sw) = palette.swatch(sid) {
+                            if sw.is_gradient() {
+                                t.uv = sw.uv;
+                                t.uv_b = sw.uv;
+                                t.uv_c = sw.uv;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        Some(s) => s,
+        None if auto_default => GradSpec {
+            axis: GradAxis::PosY,
+            t0: 0.0,
+            t1: 1.0,
+        },
+        None => return,
+    };
+
+    // Compute bounds across all gradient-swatch triangles in this mesh/group
+    let mut bb = Aabb::empty();
+    let mut any_grad = false;
+    for t in &mesh.tris {
+        if t.tex_id.is_none() {
+            if let Some(sid) = t.swatch_id {
+                if palette.swatch(sid).map(|sw| sw.is_gradient()).unwrap_or(false) {
+                    bb.expand(t.a);
+                    bb.expand(t.b);
+                    bb.expand(t.c);
+                    any_grad = true;
+                }
+            }
+        }
+    }
+    if !any_grad || !bb.is_valid() {
+        return;
+    }
+
+    let center = bb.center();
+    let max_rad = if matches!(spec.axis, GradAxis::RadOut | GradAxis::RadIn) {
+        let mut mr = 0.0f32;
+        for t in &mesh.tris {
+            if t.tex_id.is_none() {
+                if let Some(sid) = t.swatch_id {
+                    if palette.swatch(sid).map(|sw| sw.is_gradient()).unwrap_or(false) {
+                        mr = mr
+                            .max((t.a - center).len())
+                            .max((t.b - center).len())
+                            .max((t.c - center).len());
+                    }
+                }
+            }
+        }
+        mr.max(1e-4)
+    } else {
+        1.0
+    };
+
+    let sx = (bb.max.x - bb.min.x).max(1e-4);
+    let sy = (bb.max.y - bb.min.y).max(1e-4);
+    let sz = (bb.max.z - bb.min.z).max(1e-4);
+
+    let eval_u = |p: Vec3| -> f32 {
+        match spec.axis {
+            GradAxis::PosX => ((p.x - bb.min.x) / sx).clamp(0.0, 1.0),
+            GradAxis::NegX => (1.0 - (p.x - bb.min.x) / sx).clamp(0.0, 1.0),
+            GradAxis::PosY => ((p.y - bb.min.y) / sy).clamp(0.0, 1.0),
+            GradAxis::NegY => (1.0 - (p.y - bb.min.y) / sy).clamp(0.0, 1.0),
+            GradAxis::PosZ => ((p.z - bb.min.z) / sz).clamp(0.0, 1.0),
+            GradAxis::NegZ => (1.0 - (p.z - bb.min.z) / sz).clamp(0.0, 1.0),
+            GradAxis::RadOut => ((p - center).len() / max_rad).clamp(0.0, 1.0),
+            GradAxis::RadIn => (1.0 - (p - center).len() / max_rad).clamp(0.0, 1.0),
+            GradAxis::None => 0.5,
+        }
+    };
+
+    for t in &mut mesh.tris {
+        if t.tex_id.is_some() {
+            continue;
+        }
+        let Some(sid) = t.swatch_id else {
+            continue;
+        };
+        let Some(sw) = palette.swatch(sid) else {
+            continue;
+        };
+        if !sw.is_gradient() {
+            continue;
+        }
+        let map_p = |p: Vec3| -> Vec2 {
+            let u = eval_u(p);
+            let gt = (spec.t0 + (spec.t1 - spec.t0) * u).clamp(0.0, 1.0);
+            sw.uv_at(gt, palette.cols, palette.rows, palette.width, palette.height)
+        };
+        t.uv = map_p(t.a);
+        t.uv_b = map_p(t.b);
+        t.uv_c = map_p(t.c);
+    }
+}
+
+/// Apply Blender-style 6-axis Cube/Box UV projection to all textured triangles in `tris`.
+/// - `BoxUvSpace::World`: aligns seamlessly in world/parent space across adjacent walls, pilasters, and CSG cutouts.
+/// - `BoxUvSpace::Local`: anchors to the local textured bounding box origin.
+fn apply_box_uvs_slice(
+    tris: &mut [crate::mesh::geom::Triangle],
+    textures: &[TexMaterial],
+    default_tex: Option<u16>,
+    spec: BoxUvSpec,
+    flags: &CommonFlags,
+    env: &ExprEnv,
+    lineno: usize,
+) -> Result<(), String> {
+    if tris.is_empty() {
+        return Ok(());
+    }
+    let extra_scale = match flags.extras.get("uvs") {
+        Some(s) => parse_vec2_or_scalar_env(s, env, lineno)?,
+        None => Vec2::new(1.0, 1.0),
+    };
+    let uvs = Vec2::new(spec.scale.x * extra_scale.x, spec.scale.y * extra_scale.y);
+    let uvo = match flags.extras.get("uvo") {
+        Some(s) => {
+            let v = env.eval_list_f32(s).map_err(|e| format!("line {lineno}: {e}"))?;
+            if v.len() != 2 {
+                return Err(format!("line {lineno}: uvo expects ou,ov"));
+            }
+            Vec2::new(v[0], v[1])
+        }
+        None => Vec2::ZERO,
+    };
+    let uvr_deg = match flags.extras.get("uvr") {
+        Some(s) => env.eval_f32(s).map_err(|e| format!("line {lineno}: {e}"))?,
+        None => 0.0,
+    };
+    let (rs, rc) = uvr_deg.to_radians().sin_cos();
+
+    let finalize = |u: f32, v: f32| -> Vec2 {
+        let su = u * uvs.x + uvo.x;
+        let sv = v * uvs.y + uvo.y;
+        if uvr_deg.abs() > 1e-4 {
+            Vec2::new(su * rc - sv * rs, su * rs + sv * rc)
+        } else {
+            Vec2::new(su, sv)
+        }
+    };
+
+    let (ox, oy, oz) = if spec.space == BoxUvSpace::Local {
+        let mut bb = Aabb::empty();
+        for t in tris.iter() {
+            if t.tex_id.or(default_tex).is_some() {
+                bb.expand(t.a);
+                bb.expand(t.b);
+                bb.expand(t.c);
+            }
+        }
+        if bb.is_valid() {
+            (bb.min.x, bb.max.y, bb.min.z)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+
+    for t in tris.iter_mut() {
+        if t.tex_id.is_none() {
+            if let Some(dt) = default_tex {
+                t.tex_id = Some(dt);
+            } else {
+                continue;
+            }
+        }
+        let Some(tid) = t.tex_id else {
+            continue;
+        };
+        let Some(tm) = textures.get(tid as usize) else {
+            continue;
+        };
+        let geo_n = (t.b - t.a).cross(t.c - t.a).normalized();
+        let fn_v = if geo_n.len_sq() > 0.5 { geo_n } else { t.face_normal };
+        let ax = fn_v.x.abs();
+        let ay = fn_v.y.abs();
+        let az = fn_v.z.abs();
+
+        let map_pt = |p: Vec3| -> Vec2 {
+            let (u_raw, v_raw) = if ay > ax && ay > az {
+                // +Y top / -Y bottom
+                let u = (p.x - ox) / tm.tile_w;
+                let v = if fn_v.y >= 0.0 {
+                    (p.z - oz) / tm.tile_h
+                } else {
+                    -(p.z - oz) / tm.tile_h
+                };
+                (u, v)
+            } else if az >= ax {
+                // +Z front / -Z back (brick courses run horizontally left-to-right, +Y upright)
+                let u = if fn_v.z >= 0.0 {
+                    (p.x - ox) / tm.tile_w
+                } else {
+                    -(p.x - ox) / tm.tile_w
+                };
+                let v = -(p.y - oy) / tm.tile_h;
+                (u, v)
+            } else {
+                // +X right / -X left
+                let u = if fn_v.x >= 0.0 {
+                    -(p.z - oz) / tm.tile_w
+                } else {
+                    (p.z - oz) / tm.tile_w
+                };
+                let v = -(p.y - oy) / tm.tile_h;
+                (u, v)
+            };
+            finalize(u_raw, v_raw)
+        };
+
+        t.uv = map_pt(t.a);
+        t.uv_b = map_pt(t.b);
+        t.uv_c = map_pt(t.c);
+    }
+    Ok(())
 }
 
 fn is_pri_block_start(lines: &[RawLine], idx: usize) -> bool {

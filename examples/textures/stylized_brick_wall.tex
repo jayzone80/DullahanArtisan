@@ -1,0 +1,20 @@
+# Stylized Weathered Terracotta Brick Wall (Seamless 1K PBR Albedo + Normal + Height16 + ORM)
+# Authored with 3D beveled brick courses + warm mortar + subtle edge wear & moss for Blender-style Box UV Unwrap!
+tex stylized_brick_wall size=1024 tile=2,2 depth=0.14 wrap=xy normal=gl ao_rad=0.12 ao_str=1.10 vary=0.07 seed=77
+pal ../stylized_garden_palette.pal
+
+# Running-bond stylized terracotta bricks with warm ochre & deep clay accents
+stones rows=10 cols=5 mats=brick_a,brick_b,brick_c,brick_a,brick_ochre mortar=mortar_warm gap=0.024 bev=0.018 h=0.068..0.092 tilt=2.0 stagger=0.5 jx=0.06 jy=0.03 vary=0.11 seed=77
+
+# Subtle kiln-baked clay grain & mortar grit
+grain  scale=24 amp=0.065 rough=0.08 bump=0.0032 mask=high seed=15
+grain  scale=48 amp=0.040 rough=0.05 bump=0.0018 mask=all  seed=29
+
+# Warm chipped terracotta highlights along convex brick chamfers
+edge   #e4b08c str=0.45 thresh=0.14 chip=0.35 rough=0.82 bump=-0.0032 scale=18 seed=41
+
+# Deep earthy shadow inside mortar joints
+cavity #3c342b str=0.58 depth=0.36 rough=0.96
+
+# Gentle garden moss tucked into mortar ledges & shadowed joints
+moss   #466e2c alt=#74983a str=0.72 cov=0.22 up=0.82 cav=0.85 rough=0.94 bump=0.005 scale=7 seed=53

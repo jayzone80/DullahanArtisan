@@ -121,6 +121,7 @@ impl Ord for CollapseCand {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct MatKey {
     tex_id: Option<u16>,
+    swatch_id: Option<u16>,
     translucent: bool,
     pal_u: i32,
     pal_v: i32,
@@ -133,6 +134,7 @@ struct DecTri {
     ao: [f32; 3],
     is_translucent: bool,
     tex_id: Option<u16>,
+    swatch_id: Option<u16>,
     rigid_bone: Option<u16>,
     part_tag: Option<u16>,
     mat_key: MatKey,
@@ -144,6 +146,15 @@ fn mat_key_of(t: &Triangle) -> MatKey {
     if let Some(tid) = t.tex_id {
         MatKey {
             tex_id: Some(tid),
+            swatch_id: None,
+            translucent: t.is_translucent,
+            pal_u: 0,
+            pal_v: 0,
+        }
+    } else if let Some(sid) = t.swatch_id {
+        MatKey {
+            tex_id: None,
+            swatch_id: Some(sid),
             translucent: t.is_translucent,
             pal_u: 0,
             pal_v: 0,
@@ -151,6 +162,7 @@ fn mat_key_of(t: &Triangle) -> MatKey {
     } else {
         MatKey {
             tex_id: None,
+            swatch_id: None,
             translucent: t.is_translucent,
             pal_u: (t.uv.x * 1000.0).round() as i32,
             pal_v: (t.uv.y * 1000.0).round() as i32,
@@ -205,6 +217,7 @@ pub fn decimate_triangles(
             ao: t.ao,
             is_translucent: t.is_translucent,
             tex_id: t.tex_id,
+            swatch_id: t.swatch_id,
             rigid_bone: t.rigid_bone,
             part_tag: t.part_tag,
             mat_key: mat_key_of(t),
@@ -659,6 +672,7 @@ pub fn decimate_triangles(
             uv_c: dt.uv[2],
             is_translucent: dt.is_translucent,
             tex_id: dt.tex_id,
+            swatch_id: dt.swatch_id,
             rigid_bone: dt.rigid_bone,
             part_tag: dt.part_tag,
             ao: dt.ao,
@@ -706,7 +720,7 @@ mod tests {
 
     #[test]
     fn qem_decimator_reduces_high_poly_sphere_cleanly() {
-        let mat = ResolvedMat { uv: Vec2::new(0.25, 0.25), is_translucent: false };
+        let mat = ResolvedMat { uv: Vec2::new(0.25, 0.25), is_translucent: false, swatch_id: None };
         let mut m = build_icosphere(1.0, 3, 0.0, 1, mat, &[]);
         m.compute_smooth_normals();
         let orig_tris = m.tris.len();

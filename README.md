@@ -65,12 +65,12 @@ Sculpt toroidally wrapped 3D reliefs and procedural masonry, bake 2×2 SSAA PBR 
 | ![Mossy Stone Wall PBR QA](docs/showcase/mossy_stone_wall_qa.png) | ![Medieval Stone Trim Sheet PBR QA](docs/showcase/medieval_stone_trim_qa.png) |
 | [`mossy_stone_wall.tex`](examples/textures/mossy_stone_wall.tex) + [cracks](examples/textures/wall_cracks_chips.svg) / [moss](examples/textures/wall_moss_tufts.svg) | [`medieval_stone_trim.tex`](examples/textures/medieval_stone_trim.tex) + [carved frieze](examples/textures/trim_carvings.svg) |
 
-Bind `.tex` recipes or baked PNG sets directly inside `.mdl` (`tex`, `band`, `quad`) for normal-mapped architectural kits with baked per-vertex AO (`COLOR_0`):
+Bind `.tex` recipes or baked PNG sets directly inside `.mdl` (`tex`, `band`, `quad`, and Blender-style **`uv=box[:scale]`** world-space box UV unwrapping) alongside **multi-cell `.pal` gradient swatches** (`#c0>#c1>#c2 span=2|3` + `grad=y[:t0..t1]`) and baked per-vertex AO (`COLOR_0`):
 
-| Dungeon Wall Bay, Floor, Trims & Gothic Pillar (1,540 tris, 3 draws — mapped onto `wall` + `trim` above + baked vertex AO!) |
-| :---: |
-| ![Dungeon Wall Bay and Gothic Pillar](docs/showcase/dungeon_bay_trim.png) |
-| [`dungeon_bay_trim.mdl`](examples/models/dungeon_bay_trim.mdl) (`tex` + `band` + `quad` + normal-mapped `cyl`/`box`/`ter` + baked `COLOR_0` AO + torch prop) |
+| Stylized Courtyard Diorama (2 draws — Multi-Cell Gradient Trees/Rocks + Box-UV PBR Brick Wall & CSG Arch + Baked AO) | Dungeon Wall Bay & Gothic Pillar (3 draws — Trim Sheets + Normal Maps + Baked AO) |
+| :---: | :---: |
+| ![Stylized Courtyard Diorama](docs/showcase/stylized_courtyard.png) | ![Dungeon Wall Bay and Gothic Pillar](docs/showcase/dungeon_bay_trim.png) |
+| [`stylized_courtyard.mdl`](examples/models/stylized_courtyard.mdl) + [`stylized_garden_palette.pal`](examples/stylized_garden_palette.pal) + [`stylized_brick_wall.tex`](examples/textures/stylized_brick_wall.tex) | [`dungeon_bay_trim.mdl`](examples/models/dungeon_bay_trim.mdl) (`tex` + `band` + `quad` + baked `COLOR_0` AO) |
 
 ### Eroded Landscapes & Terrain (`.ter` → 16-bit Heightmap + Weightmap + Low-Poly `.glb`)
 Macro layout stamps or external sketch PNGs, multi-octave/warped noise, 65k-droplet hydraulic & thermal erosion, 4-channel biome weightmaps, 16-bit lossless heightmaps, and QEM curvature-preserving low-poly `.glb` chunks:
@@ -129,7 +129,8 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 - **SVG-to-3D Decals**: Mount `.svg` vector graphics directly onto flat or bent 3D quads (`decal` / `svg`) or as named `tex` materials, with optional transparency (`blend`/`mask`) and HDR emissive strength.
 
 ### Materials, Baking & Engine Integration (`.pal` → `.glb`/`.gltf`)
-- **Single-Draw-Call PBR Atlases**: Batch matte, metallic, and HDR emissive surfaces (`#hex*strength` → `KHR_materials_emissive_strength`) into 1 opaque draw call (`BaseColor`, `ORM`, `Emissive`) plus an optional translucent `BLEND` pass; embed inside `.glb` or share via `--ext-pal`.
+- **Single-Draw-Call PBR & Gradient Atlases**: Batch matte, metallic, HDR emissive (`#hex*strength` → `KHR_materials_emissive_strength`), and **multi-cell smooth gradient swatches** (`#c0>#c1>#c2 span=2|3` with automatic `+Y` / `grad=[-]x|y|z|r[:t0..t1]` UV projection & group-wide gradients) into 1 opaque draw call (`BaseColor`, `ORM`, `Emissive`) plus an optional translucent `BLEND` pass; embed inside `.glb` or share via `--ext-pal`.
+- **Blender-Style Box UV Unwrap & Trim Sheets**: Project tileable `.tex` PBR textures across primitives, `grp`, `csg`, `hull`, and `skin` blocks via `uv=box[:scale]` / `boxuv=<scale>` (world-space 6-axis cube projection aligns bricks/stones seamlessly across walls, corners, and CSG cutouts) alongside named trim-sheet `band`s.
 - **Normals, AO & Auto-LODs**: Face-Weighted Normals (`wn=1`) for crisp 1-segment bevel highlights, BVH-accelerated **baked per-vertex AO** (`--bake-ao` / `ao` → glTF `COLOR_0`), and seam-/crease-preserving **QEM Auto-LOD export** (`--lod 0.5,0.25` / `--tris N`).
 - **Scene Hierarchy & Physics**: Nestable `node` child pivots, mesh-less attachment `socket`s (root, inside `grp`/`use`, `node`, or `bone`, with automatic transform inheritance & `_L`↔`_R` mirroring), and separate `col` collider nodes (`-colonly`/`-convcolonly`, `UBX_`/`UCX_`).
 

@@ -1534,3 +1534,144 @@ end
     let (glb, _) = export_glb(&parsed.mesh, &pal, "smooth_rail", None).unwrap();
     assert!(validate_glb_bytes(&glb).unwrap().is_ok());
 }
+
+#[test]
+fn palette_gradients_span_linear_sampler_and_grad_projection() {
+    let pal_src = r#"
+grid 6x3@16 bg=#18181c
+leaf_grad   #184020>#408030>#a0d848  0.90>0.65  0.0  -  1.0  span=3
+bark_vert   #301e12>#805636          0.95>0.80  0.0  -  1.0  span=2 dir=v
+glow_grad   #ff6600>#ffee88          0.30       0.0  #ff5500*1.5>#ffee88*3.5  1.0  span=2
+flat_stone  #808080                  0.85       0.0  -
+"#;
+    let pal = Palette::parse(pal_src).unwrap();
+    assert!(pal.has_gradients());
+    assert_eq!(pal.swatches.len(), 4);
+    assert_eq!(pal.swatches[0].span_w, 3);
+    assert_eq!(pal.swatches[0].span_h, 1);
+    assert_eq!(pal.swatches[1].span_w, 1);
+    assert_eq!(pal.swatches[1].span_h, 2);
+
+    // Endpoint UVs must sit at exact +0.5 texel inset inside the spanned strip (zero neighbor bleed)
+    let sw_leaf = &pal.swatches[0];
+    let uv0 = sw_leaf.uv_at(0.0, pal.cols, pal.rows, pal.width, pal.height);
+    let uv1 = sw_leaf.uv_at(1.0, pal.cols, pal.rows, pal.width, pal.height);
+    let c0 = pal.sample_basecolor_bilinear(uv0);
+    let c1 = pal.sample_basecolor_bilinear(uv1);
+    assert!(c0[1] < 0.30 && c1[1] > 0.78, "gradient endpoints should match dark->light stops: {c0:?} -> {c1:?}");
+    let orm0 = pal.sample_orm_bilinear(uv0);
+    let orm1 = pal.sample_orm_bilinear(uv1);
+    assert!(orm0[1] > 0.85 && orm1[1] < 0.70, "roughness ramp should interpolate smoothly: {orm0:?} -> {orm1:?}");
+
+    // Verify swatch contact sheet encodes cleanly
+    let sheet = pal.render_swatch_sheet_png();
+    assert!(inspect_and_verify_png(&sheet).is_ok());
+
+    // Build model exercising auto +Y, range slicing, group-level continuous gradient, smooth normals, and subdiv UV interpolation
+    let mdl_src = r#"
+cyl bark_vert 0,0,0 0.2,0.14,1.6 seg=10 a=b sm=1
+grp 0,1.6,0 grad=y:0.0..1.0
+  ico leaf_grad 0,-0.3,0 0.5 sub=1 sm=1
+  ico leaf_grad 0,0.5,0 0.5 sub=1 sm=1
+end
+box glow_grad 1.2,0.5,0 0.3,0.8,0.3 grad=y:0.2..0.9 subdiv=1 sm=1
+box flat_stone -1.2,0.2,0 0.4,0.4,0.4
+"#;
+    let parsed = compile_model(mdl_src, "grad_test", &pal).unwrap();
+
+    // Group-level gradient: top sphere max UV.x must be significantly larger than bottom sphere min UV.x
+    let mut min_u = 1.0f32;
+    let mut max_u = 0.0f32;
+    for t in &parsed.mesh.tris {
+        if t.swatch_id == Some(0) {
+            for uv in [t.uv, t.uv_b, t.uv_c] {
+                min_u = min_u.min(uv.x);
+                max_u = max_u.max(uv.x);
+            }
+        }
+    }
+    assert!(
+        max_u - min_u > 0.40,
+        "group-projected 3-cell horizontal leaf gradient should span >0.40 U, got [{min_u:.3}..{max_u:.3}]"
+    );
+
+    // Export GLB & verify LINEAR sampler (9729) is emitted when palette has gradients
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "grad_test", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let json_str = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
+    assert!(
+        json_str.contains("\"magFilter\":9729") && json_str.contains("\"minFilter\":9729"),
+        "gradient palette GLB must use LINEAR (9729) sampler"
+    );
+    assert!(
+        json_str.contains("KHR_materials_emissive_strength"),
+        "HDR emissive gradient swatch should emit KHR_materials_emissive_strength"
+    );
+}
+
+#[test]
+fn blender_box_uv_unwrap_world_alignment_and_courtyard_showcase() {
+    let pal = Palette::load_file(Path::new("examples/stylized_garden_palette.pal")).unwrap();
+    assert!(pal.has_gradients());
+
+    // 1. Verify world-space Blender Box UV Unwrap aligns seamlessly across adjacent boxes & CSG cutouts
+    let mdl_src = r#"
+tex brick ../textures/stylized_brick_wall.tex res=128 tile=2,2
+grp 0,0,0 uv=box:1.0
+  csg brick 0,0,0
+    add box brick 0,0,0 2.0,2.0,0.4 a=b
+    sub box brick 0,0,0 0.6,1.0,0.8 a=b
+  end
+  box brick 1.5,0,0 1.0,2.0,0.4 a=b
+end
+"#;
+    let parsed = compile_model_with_dir(
+        mdl_src,
+        "box_uv_seam_test",
+        &pal,
+        Some(Path::new("examples/models")),
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert!(!parsed.mesh.tris.is_empty());
+
+    // At x = 1.0, y = 2.0, z = +0.2 (the shared vertical seam between the CSG wall and adjacent box on +Z front face),
+    // every +Z-facing vertex near (1.0, 2.0, 0.2) must have identical world-aligned UV (0.5, -1.0)!
+    let mut matched = 0usize;
+    for t in &parsed.mesh.tris {
+        if t.tex_id.is_some() && t.face_normal.z > 0.9 {
+            for (p, uv) in [(t.a, t.uv), (t.b, t.uv_b), (t.c, t.uv_c)] {
+                if (p.x - 1.0).abs() < 1e-3 && (p.y - 2.0).abs() < 1e-3 && (p.z - 0.2).abs() < 1e-3 {
+                    assert!(
+                        (uv.x - 0.5).abs() < 1e-3 && (uv.y - (-1.0)).abs() < 1e-3,
+                        "world box UV mismatch at shared corner: expected (0.5, -1.0), got ({:.4}, {:.4})",
+                        uv.x,
+                        uv.y
+                    );
+                    matched += 1;
+                }
+            }
+        }
+    }
+    assert!(matched >= 2, "expected shared corner vertices on both adjacent walls, got {matched}");
+
+    // 2. Compile, validate & render the full Stylized Courtyard showcase scene!
+    let (courtyard, cp, _) =
+        load_and_compile_model(Path::new("examples/models/stylized_courtyard.mdl"), None).unwrap();
+    let (glb, stats) = export_glb(&courtyard.mesh, &cp, "stylized_courtyard", None).unwrap();
+    assert_eq!(stats.draw_calls, 2, "expected 2 draws (gradient palette + brick wall tex)");
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+
+    let png = render_to_png(
+        &courtyard.mesh,
+        &cp,
+        &RenderOptions {
+            width: 320,
+            height: 240,
+            ..RenderOptions::default()
+        },
+    );
+    let info = inspect_and_verify_png(&png).unwrap();
+    assert_eq!((info.width, info.height), (320, 240));
+}
