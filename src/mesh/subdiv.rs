@@ -175,6 +175,30 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
         return;
     }
 
+    // Match any explicit vertex pins (`mesh.pinned_verts`, e.g. `!u:v` on `skin` rings) to welded vertex IDs
+    let mut pinned_verts: HashSet<usize> = HashSet::new();
+    if !mesh.pinned_verts.is_empty() {
+        let pin_eps_sq = (eps * 2.5) * (eps * 2.5);
+        for &pp in &mesh.pinned_verts {
+            let cx = (pp.x / eps).floor() as i32;
+            let cy = (pp.y / eps).floor() as i32;
+            let cz = (pp.z / eps).floor() as i32;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                            for &vi in bucket {
+                                if (verts[vi] - pp).len_sq() <= pin_eps_sq {
+                                    pinned_verts.insert(vi);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Reconstruct coplanar same-material convex quads from triangle pairs (consecutive pairs first)
     let mut used = vec![false; itris.len()];
     let mut faces: Vec<PolyFace> = Vec::with_capacity(itris.len());
@@ -327,7 +351,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
             }
         }
 
-        // Updated original vertex points (Hoppe/DeRose crease & corner rules)
+        // Updated original vertex points (Hoppe/DeRose crease, dart & sharp-corner turn-angle rules)
         let mut new_verts: Vec<Vec3> = Vec::with_capacity(v_cnt + f_cnt + e_cnt);
         for vi in 0..v_cnt {
             let p = verts[vi];
@@ -338,15 +362,24 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     c_neighbors.push(if a == vi { b } else { a });
                 }
             }
-            if c_neighbors.len() >= 3 || c_neighbors.len() == 1 || vert_faces[vi].is_empty() {
-                // Sharp corner or crease dart -> pin vertex
+            if pinned_verts.contains(&vi) || c_neighbors.len() >= 3 || vert_faces[vi].is_empty() {
+                // Explicit `!` pin or >=3 creased edges -> Corner vertex (pin position)
                 new_verts.push(p);
             } else if c_neighbors.len() == 2 {
-                // Smooth crease curve (1/8, 3/4, 1/8)
                 let u0 = verts[c_neighbors[0]];
                 let u1 = verts[c_neighbors[1]];
-                new_verts.push(p * 0.75 + (u0 + u1) * 0.125);
+                let d0 = (u0 - p).normalized();
+                let d1 = (u1 - p).normalized();
+                // Sharp corner turn-angle rule:
+                // Straight/gently curving seam (interior angle > 120 deg -> dot < -0.5) => smooth crease (1/8, 3/4, 1/8).
+                // Sharp turn (interior angle <= 120 deg -> dot >= -0.5, e.g. 90 deg patch corner) => pin corner!
+                if d0.len_sq() > 0.5 && d1.len_sq() > 0.5 && d0.dot(d1) >= -0.5 {
+                    new_verts.push(p);
+                } else {
+                    new_verts.push(p * 0.75 + (u0 + u1) * 0.125);
+                }
             } else {
+                // 0 or 1 creased edges (smooth interior or crease dart) -> standard Catmull-Clark smooth rule
                 let nf = vert_faces[vi].len();
                 let ne = vert_edges[vi].len();
                 if nf >= 3 && nf == ne {

@@ -327,6 +327,8 @@ pub struct Mesh {
     pub textures: Vec<TexMaterial>,
     /// True when per-vertex ambient occlusion (`Triangle.ao`) has been baked and should export as glTF `COLOR_0`.
     pub has_baked_ao: bool,
+    /// Optional explicit vertex pin positions (e.g. `!u:v` on `skin` rings) honored by Catmull-Clark `subdiv=`.
+    pub pinned_verts: Vec<Vec3>,
 }
 
 impl Mesh {
@@ -502,6 +504,7 @@ impl Mesh {
             tag_names: Vec::new(),
             textures: self.textures.clone(),
             has_baked_ao: self.has_baked_ao,
+            pinned_verts: self.pinned_verts.clone(),
         };
         fn append_node(node: &ChildNodeMesh, parent: Mat4, out: &mut Mesh) {
             let mat = parent.mul(Mat4::from_trs(node.translation, node.rotation_deg, node.scale));
@@ -543,6 +546,9 @@ impl Mesh {
         }
         for s in &mut self.sockets {
             s.position = s.position + delta;
+        }
+        for pv in &mut self.pinned_verts {
+            *pv = *pv + delta;
         }
     }
 
@@ -1074,6 +1080,9 @@ impl Mesh {
                 bone: s.bone.clone(),
                 world_axes: Some([wx, wy, wz]),
             });
+        }
+        for &pv in &src.pinned_verts {
+            self.pinned_verts.push(mat.transform_point(pv));
         }
     }
 }

@@ -1397,7 +1397,7 @@ Actions:    anim <name> [dur=1] [fps=24] [loop=0|1] ... end   (alias: action; gl
 Colliders:  col <node_name> [x,y,z] [flags...] ... end   (exports separate child glTF node; mat optional inside)
 ConvexHull: hull [@id] [mat] [x,y,z] [bev=b] [flags...] ... end  (3D convex hull wrapping child prims and/or `pt x,y,z` / `pts ...`; works inside `col`)
 SkinLoft:   skin [@id] <mat> [x,y,z] [cap=1] [closed=0|1] [curve=catmull|chaikin|bezier] [sub=4] [flags...] ... end
-            ring [z=<v>|y=<v>|x=<v>] <u0:v0,...> [curve=...] [sub=4]  |  band [s=r0..r1] <i0..i1> <mat>
+            ring [z=<v>|y=<v>|x=<v>] <[!]u0:v0,...> [curve=...] [sub=4]  |  band [s=r0..r1] <i0..i1> <mat>  (! pins sharp corners in curve/subdiv)
 Booleans:   csg [@id] [mat] [x,y,z] [simplify=1] [weld=1e-4] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>; auto coplanar face merge)
 Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets organic sculpting)
             SDF prims: sph <x,y,z> <r> | ell <x,y,z> <rx,ry,rz> | cap <x0,y0,z0> <x1,y1,z1> <r0[,r1]>
@@ -1428,7 +1428,7 @@ Primitives (1 line each; prefix `!` on any curve vertex to pin a sharp corner):
 Universal flags:
   r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/sweep/skin/hull/ter)
   m=x|y|z|xz  sm=0|1|w (crease-aware smooth)  wn=1|2..12 (face-weighted normals for crisp 1-seg bevels!)
-  subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases)
+  subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases & <=120 deg patch corners)
   uv=<band|v0..v1|u0,v0,u1,v1>  uvs=su[,sv]  uvo=ou,ov  uvr=deg  (for PBR tex/band mapped primitives)
   shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]

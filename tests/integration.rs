@@ -1266,3 +1266,123 @@ end
         assert!(rep.is_ok(), "{tag} GLB errors: {:?}", rep.errors);
     }
 }
+
+#[test]
+fn parameterized_def_lazy_local_vars_and_kit_scoping() {
+    let dir = std::env::temp_dir().join("artisan_test_lazy_def_vars");
+    std::fs::create_dir_all(&dir).unwrap();
+    let kit_path = dir.join("hub_kit.mdl");
+    std::fs::write(
+        &kit_path,
+        r#"
+def hub_assembly wr=0.34 ww=0.26 mat=steel_mid
+  $hw = $ww * 0.5
+  $inner_r = $wr * 0.65
+  cyl $mat 0,0,0 $wr,$ww r=0,0,90 seg=12
+  grp 0,0,0
+    $cap_x = $hw + 0.02
+    cyl brass_gold $cap_x,0,0 $inner_r,0.04 r=0,0,90 seg=10 m=x
+  end
+end
+"#,
+    )
+    .unwrap();
+    let pal_abs = std::fs::canonicalize(Path::new("examples/palette.pal")).unwrap();
+    let mdl_path = dir.join("lazy_vars.mdl");
+    std::fs::write(
+        &mdl_path,
+        format!(
+            "pal {}\n\
+             inc hub_kit.mdl\n\
+             def bracket w=1.0 h=2.0\n\
+               $hw = $w * 0.5\n\
+               $hh = $h * 0.5\n\
+               box iron_dark $hw,$hh,0 $w,$h,0.2\n\
+             end\n\
+             use @hub_small hub_assembly 0,0.4,0 wr=0.30 ww=0.20\n\
+             use @hub_large hub_assembly 2,0.5,0 wr=0.50 ww=0.40 mat=wood_oak\n\
+             use @brk bracket 4,0,0 w=1.6 h=2.4\n",
+            pal_abs.display()
+        ),
+    )
+    .unwrap();
+
+    let (parsed, pal, _) = load_and_compile_model(&mdl_path, None).unwrap();
+    let bb_s = parsed.mesh.part_bounds.get("hub_small").unwrap();
+    let bb_l = parsed.mesh.part_bounds.get("hub_large").unwrap();
+    let bb_b = parsed.mesh.part_bounds.get("brk").unwrap();
+
+    // Small hub: total X span = ww (0.20) + 2*0.04 cap = 0.28, diameter = 0.60
+    assert!((bb_s.size().x - 0.28).abs() < 1e-2, "small hub width={}", bb_s.size().x);
+    assert!((bb_s.size().y - 0.60).abs() < 1e-2, "small hub dia={}", bb_s.size().y);
+    // Large hub: total X span = ww (0.40) + 2*0.04 cap = 0.48, diameter = 1.00
+    assert!((bb_l.size().x - 0.48).abs() < 1e-2, "large hub width={}", bb_l.size().x);
+    assert!((bb_l.size().y - 1.00).abs() < 1e-2, "large hub dia={}", bb_l.size().y);
+    // Local bracket macro using $hw, $hh
+    assert!((bb_b.size().x - 1.6).abs() < 1e-3);
+    assert!((bb_b.size().y - 2.4).abs() < 1e-3);
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "lazy_vars", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}
+
+#[test]
+fn catmull_clark_preserves_sharp_material_patch_corners_and_skin_pins() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    // 1. A 4-station skin with a rectangular glass_tint patch in the middle (stations 1..2, strip 1..2).
+    // All 4 corners of the glass patch have exactly 2 material-crease edges meeting at 90 deg.
+    // After subdiv=2 crease=mat, those 4 corners must stay pinned at their exact original positions!
+    let src = r#"
+skin @panel steel_mid 0,0,0 closed=0 cap=0 subdiv=2 crease=mat sm=1
+  ring z=-1.5 0:0,0:1,0:2,0:3
+  ring z=-0.5 0:0,0:1,0:2,0:3
+  ring z= 0.5 0:0,0:1,0:2,0:3
+  ring z= 1.5 0:0,0:1,0:2,0:3
+  band s=1..2 1..2 glass_tint
+end
+"#;
+    let parsed = compile_model(src, "patch_corners", &pal).unwrap();
+    let glass_tris: Vec<_> = parsed.mesh.tris.iter().filter(|t| t.is_translucent).collect();
+    assert!(!glass_tris.is_empty());
+
+    // Exact 4 expected corners of the glass patch: (0, y, z) for y in {1, 2}, z in {-0.5, 0.5}
+    for &(ey, ez) in &[(1.0f32, -0.5f32), (2.0, -0.5), (1.0, 0.5), (2.0, 0.5)] {
+        let mut min_d = f32::INFINITY;
+        for t in &glass_tris {
+            for p in [t.a, t.b, t.c] {
+                let d = ((p.y - ey).powi(2) + (p.z - ez).powi(2)).sqrt();
+                if d < min_d {
+                    min_d = d;
+                }
+            }
+        }
+        assert!(
+            min_d < 1e-3,
+            "rectangular patch corner ({ey}, {ez}) was rounded away (nearest glass vertex dist={min_d:.4})"
+        );
+    }
+
+    // 2. Explicit `!u:v` corner pin on a `skin` ring stays pinned under Catmull-Clark subdiv=2
+    let pin_src = r#"
+skin @pinned_shell steel_mid 0,0,0 m=x subdiv=2 sm=1
+  ring z=-1.0 0:0,0.8:0,0.8:1,0:1
+  ring z= 0.0 0:0,!1.2:0.2,1.0:1.2,0:1.2
+  ring z= 1.0 0:0,0.8:0,0.8:1,0:1
+end
+"#;
+    let pinned = compile_model(pin_src, "skin_pin", &pal).unwrap();
+    let target = dullahan_artisan::common::math::Vec3::new(1.2, 0.2, 0.0);
+    let mut min_pin_d = f32::INFINITY;
+    for t in &pinned.mesh.tris {
+        for p in [t.a, t.b, t.c] {
+            min_pin_d = min_pin_d.min((p - target).len());
+        }
+    }
+    assert!(
+        min_pin_d < 1e-3,
+        "explicit `!1.2:0.2` skin ring vertex was not pinned under subdiv=2 (min_dist={min_pin_d:.4})"
+    );
+
+    let (glb, _) = export_glb(&pinned.mesh, &pal, "skin_pin", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}

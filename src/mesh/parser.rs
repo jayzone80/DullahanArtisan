@@ -276,6 +276,7 @@ fn load_mdl_kit_recursive(
         .map_err(|e| format!("failed to read included model kit '{}': {e}", kit_path.display()))?;
     let kit_dir = kit_path.parent().unwrap_or_else(|| Path::new("."));
 
+    // Step 1: Tokenize all non-empty lines without eagerly evaluating `$var` inside blocks
     let mut raw_lines = Vec::new();
     for (idx, line) in text.lines().enumerate() {
         let lineno = idx + 1;
@@ -287,35 +288,34 @@ fn load_mdl_kit_recursive(
         if tokens.is_empty() {
             continue;
         }
-        if tokens[0].eq_ignore_ascii_case("pal") {
-            continue;
-        }
-        if let Some(rel) = is_kit_include_line(&tokens) {
-            let sub_path = kit_dir.join(rel);
-            load_mdl_kit_recursive(&sub_path, env, defs, visited)?;
-            continue;
-        }
-        if tokens[0].starts_with('$') {
-            parse_var_line(&tokens, env, lineno)
-                .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
-            continue;
-        }
         raw_lines.push(RawLine { lineno, tokens });
     }
 
+    // Step 2: Walk top-level statements; keep `$var` lines inside `def` blocks lazy for `use` expansion
     let mut i = 0usize;
     while i < raw_lines.len() {
-        let op = raw_lines[i].tokens[0].to_ascii_lowercase();
-        if op == "def" {
-            let lineno = raw_lines[i].lineno;
-            if raw_lines[i].tokens.len() < 2 {
+        let lineno = raw_lines[i].lineno;
+        let tokens = &raw_lines[i].tokens;
+        let op = tokens[0].to_ascii_lowercase();
+        if op == "pal" {
+            i += 1;
+        } else if let Some(rel) = is_kit_include_line(tokens) {
+            let sub_path = kit_dir.join(rel);
+            load_mdl_kit_recursive(&sub_path, env, defs, visited)?;
+            i += 1;
+        } else if tokens[0].starts_with('$') {
+            parse_var_line(tokens, env, lineno)
+                .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
+            i += 1;
+        } else if op == "def" {
+            if tokens.len() < 2 {
                 return Err(format!(
                     "kit '{}' line {lineno}: 'def' requires a template name",
                     kit_path.display()
                 ));
             }
-            let def_name = raw_lines[i].tokens[1].clone();
-            let params = parse_def_params(&raw_lines[i].tokens[2..]);
+            let def_name = tokens[1].clone();
+            let params = parse_def_params(&tokens[2..]);
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, "def")
                 .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
             defs.insert(def_name, DefTemplate { params, body });
@@ -327,7 +327,7 @@ fn load_mdl_kit_recursive(
         ) || is_pri_block_start(&raw_lines, i)
         {
             // Skip any top-level preview blocks inside a kit file
-            let (_body, next_i) = collect_block(&raw_lines, i + 1, raw_lines[i].lineno, &op)
+            let (_body, next_i) = collect_block(&raw_lines, i + 1, lineno, &op)
                 .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
             i = next_i;
         } else {
@@ -352,8 +352,9 @@ pub fn compile_model_with_dir(
     let mut ao_options: Option<AoOptions> = None;
     let mut tex_decls: Vec<RawLine> = Vec::new();
     let mut band_decls: Vec<RawLine> = Vec::new();
-    let mut scan_skin_depth: usize = 0;
 
+    // Pass 1: Tokenize all non-empty lines so block boundaries (`def`, `skin`, `pri ... hole ... end`, etc.)
+    // are respected cleanly and `$var` assignments inside `def` macros stay lazy until `use` expansion!
     for (idx, line) in text.lines().enumerate() {
         let lineno = idx + 1;
         let clean = strip_mdl_comment(line).trim();
@@ -364,18 +365,24 @@ pub fn compile_model_with_dir(
         if tokens.is_empty() {
             continue;
         }
-        if tokens[0].eq_ignore_ascii_case("skin") {
-            scan_skin_depth += 1;
-        } else if tokens[0].eq_ignore_ascii_case("end") && scan_skin_depth > 0 {
-            scan_skin_depth -= 1;
-        }
-        if tokens[0].eq_ignore_ascii_case("pal") {
+        raw_lines.push(RawLine { lineno, tokens });
+    }
+
+    // Pass 2: Separate top-level directives, `def`, `skel`/`rig`, `morph`/`shape`, and root statements
+    let mut root_lines = Vec::new();
+    let mut skel_blocks: Vec<Vec<RawLine>> = Vec::new();
+    let mut morph_blocks: Vec<(RawLine, Vec<RawLine>)> = Vec::new();
+    let mut i = 0usize;
+    while i < raw_lines.len() {
+        let lineno = raw_lines[i].lineno;
+        let tokens = &raw_lines[i].tokens;
+        let op = tokens[0].to_ascii_lowercase();
+        if op == "pal" {
             if let Some(p) = tokens.get(1) {
                 pal_rel = Some(p.clone());
             }
-            continue;
-        }
-        if tokens[0].eq_ignore_ascii_case("ao") {
+            i += 1;
+        } else if op == "ao" {
             let mut opts = ao_options.unwrap_or_default();
             let mut disabled = false;
             for tok in &tokens[1..] {
@@ -400,59 +407,47 @@ pub fn compile_model_with_dir(
                 }
             }
             ao_options = if disabled { None } else { Some(opts) };
-            continue;
-        }
-        if tokens[0].eq_ignore_ascii_case("tex") || tokens[0].eq_ignore_ascii_case("texture") {
-            tex_decls.push(RawLine { lineno, tokens });
-            continue;
-        }
-        if scan_skin_depth == 0
-            && (tokens[0].eq_ignore_ascii_case("band") || tokens[0].eq_ignore_ascii_case("trim"))
-        {
-            band_decls.push(RawLine { lineno, tokens });
-            continue;
-        }
-        if let Some(rel) = is_kit_include_line(&tokens) {
+            i += 1;
+        } else if op == "tex" || op == "texture" {
+            tex_decls.push(raw_lines[i].clone());
+            i += 1;
+        } else if op == "band" || op == "trim" {
+            band_decls.push(raw_lines[i].clone());
+            i += 1;
+        } else if let Some(rel) = is_kit_include_line(tokens) {
             let kit_path = base_dir
                 .map(|d| d.join(rel))
                 .unwrap_or_else(|| PathBuf::from(rel));
             load_mdl_kit_recursive(&kit_path, &mut env, &mut defs, &mut visited_kits)?;
-            continue;
-        }
-        // Allow one or multiple `$var=expr` assignments on a single line
-        if tokens[0].starts_with('$') {
-            parse_var_line(&tokens, &mut env, lineno)?;
-            continue;
-        }
-        raw_lines.push(RawLine { lineno, tokens });
-    }
-
-    // Separate top-level `def`, `skel`/`rig`, `morph`/`shape`, and root statements
-    let mut root_lines = Vec::new();
-    let mut skel_blocks: Vec<Vec<RawLine>> = Vec::new();
-    let mut morph_blocks: Vec<(RawLine, Vec<RawLine>)> = Vec::new();
-    let mut i = 0usize;
-    while i < raw_lines.len() {
-        let op = raw_lines[i].tokens[0].to_ascii_lowercase();
-        if op == "def" {
-            let lineno = raw_lines[i].lineno;
-            if raw_lines[i].tokens.len() < 2 {
+            i += 1;
+        } else if tokens[0].starts_with('$') {
+            parse_var_line(tokens, &mut env, lineno)?;
+            i += 1;
+        } else if op == "def" {
+            if tokens.len() < 2 {
                 return Err(format!("line {lineno}: 'def' requires a template name"));
             }
-            let def_name = raw_lines[i].tokens[1].clone();
-            let params = parse_def_params(&raw_lines[i].tokens[2..]);
+            let def_name = tokens[1].clone();
+            let params = parse_def_params(&tokens[2..]);
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, "def")?;
             defs.insert(def_name, DefTemplate { params, body });
             i = next_i;
         } else if op == "skel" || op == "rig" {
-            let lineno = raw_lines[i].lineno;
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, &op)?;
             skel_blocks.push(body);
             i = next_i;
         } else if op == "morph" || op == "shape" {
-            let lineno = raw_lines[i].lineno;
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, &op)?;
             morph_blocks.push((raw_lines[i].clone(), body));
+            i = next_i;
+        } else if matches!(
+            op.as_str(),
+            "grp" | "col" | "node" | "anim" | "action" | "csg" | "sdf" | "meta" | "skin" | "hull"
+        ) || is_pri_block_start(&raw_lines, i)
+        {
+            // Keep entire top-level block intact (preserving nested `$var` lines & `skin` `band` lines!)
+            let (_body, next_i) = collect_block(&raw_lines, i + 1, lineno, &op)?;
+            root_lines.extend_from_slice(&raw_lines[i..next_i]);
             i = next_i;
         } else {
             root_lines.push(raw_lines[i].clone());
@@ -1921,6 +1916,8 @@ impl<'a> EvalCtx<'a> {
         lineno: usize,
     ) -> Result<Mesh, String> {
         let mut rings: Vec<Vec<Vec3>> = Vec::new();
+        let mut ring_pins: Vec<Vec<bool>> = Vec::new();
+        let mut explicit_pinned_pts: Vec<Vec3> = Vec::new();
         let mut bands: Vec<SkinBand> = Vec::new();
 
         for line in lines {
@@ -1963,24 +1960,46 @@ impl<'a> EvalCtx<'a> {
                 })?;
                 let rcurve = self.opt_curve(&rflags, lno)?;
                 let rsub = self.opt_u32(&rflags, "sub", 4, lno)? as usize;
-                let rpts: Vec<Vec3> = if let Some((ax, val)) = axis_plane {
-                    let (p2, pins) = self.parse_vec2_pairs_pinned(pstr, lno)?;
-                    let p2 = eval_curve_2d(&p2, &pins, rcurve, rsub, false);
-                    p2.into_iter()
-                        .map(|p| match ax {
-                            'x' => Vec3::new(val, p.x, p.y),
-                            'y' => Vec3::new(p.x, val, p.y),
-                            _ => Vec3::new(p.x, p.y, val),
-                        })
-                        .collect()
+                let (rpts, rpins): (Vec<Vec3>, Vec<bool>) = if let Some((ax, val)) = axis_plane {
+                    let (p2_raw, pins_raw) = self.parse_vec2_pairs_pinned(pstr, lno)?;
+                    let to_v3 = |p: Vec2| match ax {
+                        'x' => Vec3::new(val, p.x, p.y),
+                        'y' => Vec3::new(p.x, val, p.y),
+                        _ => Vec3::new(p.x, p.y, val),
+                    };
+                    for (&p, &is_pin) in p2_raw.iter().zip(pins_raw.iter()) {
+                        if is_pin {
+                            explicit_pinned_pts.push(to_v3(p));
+                        }
+                    }
+                    let p2 = eval_curve_2d(&p2_raw, &pins_raw, rcurve, rsub, false);
+                    let rpts: Vec<Vec3> = p2.into_iter().map(to_v3).collect();
+                    let rpins = if rpts.len() == pins_raw.len() {
+                        pins_raw
+                    } else {
+                        vec![false; rpts.len()]
+                    };
+                    (rpts, rpins)
                 } else {
-                    let (p3, pins) = self.parse_vec3_list_pinned(pstr, lno)?;
-                    eval_curve_3d(&p3, &pins, rcurve, rsub, false)
+                    let (p3_raw, pins_raw) = self.parse_vec3_list_pinned(pstr, lno)?;
+                    for (&p, &is_pin) in p3_raw.iter().zip(pins_raw.iter()) {
+                        if is_pin {
+                            explicit_pinned_pts.push(p);
+                        }
+                    }
+                    let rpts = eval_curve_3d(&p3_raw, &pins_raw, rcurve, rsub, false);
+                    let rpins = if rpts.len() == pins_raw.len() {
+                        pins_raw
+                    } else {
+                        vec![false; rpts.len()]
+                    };
+                    (rpts, rpins)
                 };
                 if rpts.len() < 2 {
                     return Err(format!("line {lno}: ring must contain at least 2 points"));
                 }
                 rings.push(rpts);
+                ring_pins.push(rpins);
             } else if op0 == "band" || op0 == "strip" {
                 // band [s=r0..r1] <i0..i1|i> <mat>
                 let mut pos_toks = Vec::new();
@@ -2053,10 +2072,13 @@ impl<'a> EvalCtx<'a> {
                 })
                 .collect();
             let mut tracks: Vec<Vec<Vec3>> = Vec::with_capacity(target_n);
-            let pins = vec![false; resampled.len()];
             for k in 0..target_n {
                 let col: Vec<Vec3> = resampled.iter().map(|r| r[k]).collect();
-                tracks.push(eval_curve_3d(&col, &pins, curve, sub, false));
+                let col_pins: Vec<bool> = ring_pins
+                    .iter()
+                    .map(|rp| if rp.len() == target_n { rp[k] } else { false })
+                    .collect();
+                tracks.push(eval_curve_3d(&col, &col_pins, curve, sub, false));
             }
             let new_rn = tracks[0].len();
             let mut new_rings = Vec::with_capacity(new_rn);
@@ -2083,7 +2105,9 @@ impl<'a> EvalCtx<'a> {
             rings = new_rings;
         }
 
-        Ok(build_skin(&rings, closed_ring, is_half_x, capped, &bands, base_mat, fc))
+        let mut mesh = build_skin(&rings, closed_ring, is_half_x, capped, &bands, base_mat, fc);
+        mesh.pinned_verts = explicit_pinned_pts;
+        Ok(mesh)
     }
 
     /// Parse `sweep` path stations: `[!]x:y:z[/sx[:sy]][/tw],...`
