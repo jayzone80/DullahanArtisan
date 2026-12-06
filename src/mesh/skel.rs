@@ -765,6 +765,7 @@ pub fn apply_lbs_skinning(
             tex_id: t.tex_id,
             rigid_bone: t.rigid_bone,
             part_tag: t.part_tag,
+            ao: t.ao,
         });
     }
     out

@@ -405,6 +405,7 @@ pub fn build_sdf_mesh(prims: &[SdfPrim], res: usize, smooth_normals: bool) -> Me
                 tex_id: None,
                 rigid_bone: None,
                 part_tag: None,
+                ao: [1.0; 3],
             });
         }
     };

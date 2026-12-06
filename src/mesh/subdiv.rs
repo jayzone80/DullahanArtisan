@@ -442,6 +442,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     tex_id: f.meta.tex_id,
                     rigid_bone: f.meta.rigid_bone,
                     part_tag: f.meta.part_tag,
+                    ao: [1.0; 3],
                 });
             }
         } else if f.verts.len() >= 3 {
@@ -470,6 +471,7 @@ pub fn apply_catmull_clark(mesh: &mut Mesh, levels: u32, crease: CreaseSpec, smo
                     tex_id: f.meta.tex_id,
                     rigid_bone: f.meta.rigid_bone,
                     part_tag: f.meta.part_tag,
+                    ao: [1.0; 3],
                 });
             }
         }

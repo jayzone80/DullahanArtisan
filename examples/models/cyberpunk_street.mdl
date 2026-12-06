@@ -1,9 +1,10 @@
 # Cyberpunk City Street Corner Diorama
-# Showcases: HDR emissives, pri 2D holes + bseg bevels + curve splines & ! pins,
+# Showcases: HDR emissives, SVG-to-3D emissive decals (flat + curved), baked vertex AO,
+# parameterized def macros, grp-inherited sockets, pri 2D holes + bseg bevels + curve splines & ! pins,
 # skin multi-station lofts + bands, sweep profiles, subdiv + crease=mat,
-# universal shear/taper, crep curve-repeat, 3D beveled convex hull,
-# post-CSG coplanar simplification + wn=1, and transform sockets.
+# universal shear/taper, crep curve-repeat, 3D beveled convex hull, and post-CSG simplification + wn=1.
 pal ../cyberpunk_palette.pal
+ao strength=0.60 radius=1.20 samples=24
 
 $pw = 6.8      # plinth width X
 $pd = 5.6      # plinth depth Z
@@ -35,12 +36,12 @@ def ac_unit
   box neon_cyan     .24,.14,.175 .04,.025,.015
 end
 
-def cyber_lantern
+def cyber_lantern glow=neon_amber trim=neon_magenta
   cyl gunmetal_dark 0,.22,0 .035,.02,.08 seg=8
-  # Smooth Chaikin-curved glowing lantern globe
-  lat neon_amber 0,0,0 .045:.0,.105:.05,.12:.12,.10:.18,.04:.22 curve=chaikin sub=3 seg=10 sm=1
+  # Smooth Chaikin-curved glowing lantern globe (parameterized swatch!)
+  lat $glow 0,0,0 .045:.0,.105:.05,.12:.12,.10:.18,.04:.22 curve=chaikin sub=3 seg=10 sm=1
   cyl gunmetal_dark 0,-.02,0 .05,.03,.04 seg=8
-  box neon_magenta  0,.11,.115 .04,.10,.012 m=z
+  box $trim  0,.11,.115 .04,.10,.012 m=z
 end
 
 def bollard
@@ -156,18 +157,14 @@ tub @conduit_a    copper_pipe   0,0,0 .055 -1.08:.20:-.52,-1.08:1.45:-.52,-1.08:
 tub @conduit_b    steel_brushed 0,0,0 .040 -1.22:.20:-.52,-1.22:2.10:-.52,-1.22:2.55:-.44,-1.06:2.82:-.44,-1.06:4.50:-.52 curve=catmull sub=4 seg=8 sm=1
 
 # ==============================================================================
-# 3. Projecting Vertical Neon Blade Sign & Rooftop Curved Billboard + Spire
+# 3. Projecting Vertical Neon Blade Sign & Rooftop Curved SVG Billboard + Spire
 # ==============================================================================
-# Grouped at sign origin so `m=z` mirrors glyphs cleanly onto front & back faces of the blade!
 grp @blade_sign_grp 1.66,3.45,-.42
-  # Sculpted cyber-blade sign (`pri curve=catmull` with `!` sharp pinned corners!)
+  # Sculpted cyber-blade sign housing (`pri curve=catmull` with `!` sharp pinned corners!)
   pri @blade_sign gunmetal_dark 0,0,0 .14 !-0.36:-1.05,!0.36:-1.05,0.44:0.0,0.34:0.95,!0.0:1.12,!-0.36:0.92 curve=catmull sub=4 bev=.025 bseg=2 wn=1
-  # Glowing neon glyphs on both front (+Z) and back (-Z) faces
-  box @glyph_1    neon_magenta  0,.56,.085  .44,.07,.025 m=z
-  box @glyph_2    neon_cyan     0,.22,.085  .36,.07,.025 m=z
-  box @glyph_3    neon_magenta  0,-.12,.085 .48,.07,.025 m=z
-  box @glyph_4    neon_amber    0,-.48,.085 .30,.07,.025 m=z
-  box @glyph_v    neon_cyan     0,.06,.085  .06,.92,.022 m=z
+  # Glowing SVG-to-3D neon ramen blade decals mounted on front (+Z) and back (-Z) faces!
+  decal @blade_art_f ../ui/cyber_blade_sign.svg 0,-.04,.082  .62,1.86 res=384 emit=3.6 alpha=blend
+  decal @blade_art_b ../ui/cyber_blade_sign.svg 0,-.04,-.082 .62,1.86 res=384 emit=3.6 alpha=blend r=0,180,0
   # Floating holographic glass projection beside the blade sign
   box @holo_plate glass_holo    .56,0,0     .42,1.15,.025 r=0,-14,0
   box @holo_bar   neon_cyan     .56,.42,.01 .32,.03,.03   r=0,-14,0 rep=4:0,-.28,0
@@ -175,20 +172,12 @@ end
 # Mounting brackets attaching blade sign to corner buttress
 box @sign_brkt    steel_brushed 1.32,2.85,-.42 .36,.08,.08 rep=2:0,1.15,0
 
-# Rooftop swept curved billboard frame (`sweep ... curve=catmull`)
-box @bb_legs      gunmetal_dark -1.35,$roof_y+.35,-1.15 .10,.62,.10 rep=2:2.10,0,0
-sweep @billboard  gunmetal_dark 0,$roof_y+1.15,-1.15 prof=-.06:-.44,.06:-.44,.06:.44,-.06:.44 path=-1.55:0:.25,-.55:0:-.08,.55:0:-.08,1.55:0:.25 curve=catmull sub=4 cap=1 wn=1
-# Stylized neon cyber-emblem & equalizer bars across the curved billboard face
-box @bb_neon_t    neon_cyan     -.02,$roof_y+1.54,-.96 2.55,.05,.045
-box @bb_neon_b    neon_magenta  -.02,$roof_y+.76,-.96  2.55,.05,.045
-# Left cyber-diamond emblem + right stepped neon bars
-box @bb_dia       neon_magenta  -.82,$roof_y+1.15,-.98 .40,.40,.04 r=0,0,45
-box @bb_dia_in    neon_cyan     -.82,$roof_y+1.15,-.95 .18,.18,.04 r=0,0,45
-box @bb_bar1      neon_amber    -.20,$roof_y+1.15,-.99 .16,.52,.04
-box @bb_bar2      neon_cyan      .12,$roof_y+1.15,-.99 .16,.38,.04
-box @bb_bar3      neon_magenta   .44,$roof_y+1.15,-.97 .16,.56,.04
-box @bb_bar4      neon_lime      .76,$roof_y+1.15,-.94 .16,.30,.04
-box @bb_bar5      neon_amber    1.08,$roof_y+1.15,-.88 .16,.44,.04
+# Rooftop curved billboard housing + curved glowing SVG-to-3D decal (`decal` + `bend=22:x:z`)
+box @bb_legs      gunmetal_dark -1.15,$roof_y+.35,-1.18 .10,.64,.10 rep=2:2.30,0,0
+grp @rooftop_billboard 0,$roof_y+1.16,-1.18 bend=22:x:z
+  box @bb_frame   gunmetal_dark 0,0,0    3.12,1.02,.12 bev=.02 wn=1
+  decal @bb_art   ../ui/cyber_billboard.svg 0,0,.072 3.00,.94 res=512 emit=3.8 alpha=blend
+end
 
 # Rooftop curved comms spire (`lat curve=chaikin`) + blinking HDR red beacon
 lat @comms_spire  steel_brushed -2.25,$roof_y+.38,-1.55 .26:0,.22:.24,.09:.58,.05:1.22,.025:1.68 curve=chaikin sub=3 seg=10 sm=1
@@ -297,6 +286,10 @@ grp @cyber_bike 1.15,0.024,1.25 r=0,-36,8
   # --- Left-Side Kickstand (-X) planted firmly on the wet street ---
   cyl @kickstand    steel_brushed -.18,.115,-.16 .014,.011,.29 r=8,0,-24 seg=6
   box @kick_foot    gunmetal_dark -.235,-.005,-.17 .05,.014,.06 r=0,0,-8
+
+  # --- Group-inherited attachment sockets (automatically inherit grp position & lean!) ---
+  socket BikeHeadlight 0,.655,.80    r=0,0,0
+  socket BikeExhaust   .21,.50,-.83  r=0,180,0
 end
 
 # ==============================================================================
@@ -345,6 +338,4 @@ ico @bonsai_pad2  foliage_bright -2.38,$curb_h+1.16,1.98 .24 sub=2 jit=.04 seed=
 socket StreetLampGlow   1.48,3.96,.98    r=0,0,0
 socket HoloSignCenter   2.22,3.45,-.42   r=0,-14,0
 socket SteamVent        -1.56,2.10,.62   r=0,90,0
-socket BikeHeadlight    0.61,.67,1.84    r=0,-36,0
-socket BikeExhaust      1.75,.55,.66     r=0,-36,0
 socket SpireBeacon      -2.25,6.66,-1.55 r=0,0,0

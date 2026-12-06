@@ -4,7 +4,7 @@ use crate::common::base64;
 use crate::common::json::{obj, JsonVal};
 use crate::common::math::{Aabb, Mat4, Vec3};
 use crate::mesh::anim::{build_cubicspline_triples, eval_vec3_track, InterpMode, TrackKey};
-use crate::mesh::geom::{ChildNodeMesh, Mesh, Triangle};
+use crate::mesh::geom::{ChildNodeMesh, Mesh, TexAlphaMode, Triangle};
 use crate::mesh::morph::{evaluate_morph_weights, MorphTarget};
 use crate::mesh::palette::Palette;
 use crate::mesh::skel::{
@@ -90,9 +90,11 @@ fn pad4(buf: &mut Vec<u8>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_primitive_buffers(
     tris: &[&Triangle],
     include_tangents: bool,
+    include_ao: bool,
     skins: Option<&[[VertexSkin; 3]]>,
     morph_deltas: Option<&[(Vec<[Vec3; 3]>, Vec<[Vec3; 3]>)]>,
     bin: &mut Vec<u8>,
@@ -104,10 +106,15 @@ fn append_primitive_buffers(
     let mut norm_bytes = Vec::with_capacity(vert_count * 12);
     let mut uv_bytes = Vec::with_capacity(vert_count * 8);
     let mut tan_bytes = if include_tangents { Vec::with_capacity(vert_count * 16) } else { Vec::new() };
+    let mut col_bytes = if include_ao { Vec::with_capacity(vert_count * 4) } else { Vec::new() };
     let mut bb = Aabb::empty();
 
     for t in tris {
-        for (p, n, uv) in [(t.a, t.na, t.uv), (t.b, t.nb, t.uv_b), (t.c, t.nc, t.uv_c)] {
+        for (p, n, uv, ao_v) in [
+            (t.a, t.na, t.uv, t.ao[0]),
+            (t.b, t.nb, t.uv_b, t.ao[1]),
+            (t.c, t.nc, t.uv_c, t.ao[2]),
+        ] {
             bb.expand(p);
             pos_bytes.extend_from_slice(&p.x.to_le_bytes());
             pos_bytes.extend_from_slice(&p.y.to_le_bytes());
@@ -124,6 +131,10 @@ fn append_primitive_buffers(
                 tan_bytes.extend_from_slice(&tv.y.to_le_bytes());
                 tan_bytes.extend_from_slice(&tv.z.to_le_bytes());
                 tan_bytes.extend_from_slice(&sgn.to_le_bytes());
+            }
+            if include_ao {
+                let c = (ao_v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                col_bytes.extend_from_slice(&[c, c, c, 255]);
             }
         }
     }
@@ -257,6 +268,28 @@ fn append_primitive_buffers(
             ("type", JsonVal::Str("VEC4".into())),
         ]));
         attr_fields.push(("TANGENT", JsonVal::Int(tan_acc as i64)));
+    }
+
+    if include_ao {
+        pad4(bin);
+        let col_off = bin.len();
+        bin.extend_from_slice(&col_bytes);
+        let col_bv = buffer_views.len();
+        buffer_views.push(obj(vec![
+            ("buffer", JsonVal::Int(0)),
+            ("byteOffset", JsonVal::Int(col_off as i64)),
+            ("byteLength", JsonVal::Int(col_bytes.len() as i64)),
+            ("target", JsonVal::Int(34962)),
+        ]));
+        let col_acc = accessors.len();
+        accessors.push(obj(vec![
+            ("bufferView", JsonVal::Int(col_bv as i64)),
+            ("componentType", JsonVal::Int(5121)), // UNSIGNED_BYTE
+            ("normalized", JsonVal::Bool(true)),
+            ("count", JsonVal::Int(vert_count as i64)),
+            ("type", JsonVal::Str("VEC4".into())),
+        ]));
+        attr_fields.push(("COLOR_0", JsonVal::Int(col_acc as i64)));
     }
 
     if let Some(sk) = skins {
@@ -616,7 +649,7 @@ fn build_gltf_payload(
     }
 
     let max_emissive_strength = palette.max_emissive_strength();
-    let use_hdr_emissive = max_emissive_strength > 1.0 + 1e-4 && (any_pal_opaque || has_translucent);
+    let mut use_hdr_emissive = max_emissive_strength > 1.0 + 1e-4 && (any_pal_opaque || has_translucent);
 
     let make_mat = |mat_name: &str, alpha_mode: &str| -> JsonVal {
         let mut fields = vec![
@@ -677,18 +710,30 @@ fn build_gltf_payload(
         None
     };
 
-    // Emit PBR textures & materials for any `tex <name> ...` materials referenced by the mesh!
+    // Emit PBR textures & materials for any `tex <name> ...` or `decal` materials referenced by the mesh!
     let mut tex_mat_indices: Vec<(usize, bool)> = Vec::new(); // (material_idx, has_normal_map)
     if !mesh.textures.is_empty() {
-        let pbr_sampler = gltf_samplers.len() as i64;
+        let repeat_sampler = gltf_samplers.len() as i64;
         gltf_samplers.push(obj(vec![
             ("magFilter", JsonVal::Int(9729)), // LINEAR
             ("minFilter", JsonVal::Int(9987)), // LINEAR_MIPMAP_LINEAR
             ("wrapS", JsonVal::Int(10497)),    // REPEAT
             ("wrapT", JsonVal::Int(10497)),    // REPEAT
         ]));
+        let clamp_sampler = if mesh.textures.iter().any(|tm| tm.clamp_uv) {
+            let s = gltf_samplers.len() as i64;
+            gltf_samplers.push(obj(vec![
+                ("magFilter", JsonVal::Int(9729)), // LINEAR
+                ("minFilter", JsonVal::Int(9987)), // LINEAR_MIPMAP_LINEAR
+                ("wrapS", JsonVal::Int(33071)),    // CLAMP_TO_EDGE
+                ("wrapT", JsonVal::Int(33071)),    // CLAMP_TO_EDGE
+            ]));
+            s
+        } else {
+            repeat_sampler
+        };
 
-        let mut push_png_tex = |img_name: String, bytes: &[u8]| -> i64 {
+        let mut push_png_tex = |img_name: String, bytes: &[u8], sampler_id: i64| -> i64 {
             let img_idx = images.len() as i64;
             if is_glb {
                 pad4(&mut bin);
@@ -715,22 +760,23 @@ fn build_gltf_payload(
             }
             let tex_idx = gltf_textures.len() as i64;
             gltf_textures.push(obj(vec![
-                ("sampler", JsonVal::Int(pbr_sampler)),
+                ("sampler", JsonVal::Int(sampler_id)),
                 ("source", JsonVal::Int(img_idx)),
             ]));
             tex_idx
         };
 
         for tm in &mesh.textures {
-            let bc_tex = push_png_tex(format!("{}_basecolor", tm.name), &tm.basecolor_png);
+            let smp = if tm.clamp_uv { clamp_sampler } else { repeat_sampler };
+            let bc_tex = push_png_tex(format!("{}_basecolor", tm.name), &tm.basecolor_png, smp);
             let orm_tex = tm
                 .orm_png
                 .as_ref()
-                .map(|b| push_png_tex(format!("{}_orm", tm.name), b));
+                .map(|b| push_png_tex(format!("{}_orm", tm.name), b, smp));
             let nm_tex = tm
                 .normal_png
                 .as_ref()
-                .map(|b| push_png_tex(format!("{}_normal", tm.name), b));
+                .map(|b| push_png_tex(format!("{}_normal", tm.name), b, smp));
 
             let mut pbr_fields = vec![
                 (
@@ -749,15 +795,26 @@ fn build_gltf_payload(
                 pbr_fields.push(("roughnessFactor", JsonVal::Num(1.0)));
                 pbr_fields.push(("metallicRoughnessTexture", obj(vec![("index", JsonVal::Int(ot))])));
             } else {
-                pbr_fields.push(("metallicFactor", JsonVal::Num(0.0)));
-                pbr_fields.push(("roughnessFactor", JsonVal::Num(0.85)));
+                pbr_fields.push(("metallicFactor", JsonVal::Num(tm.metallic as f64)));
+                pbr_fields.push(("roughnessFactor", JsonVal::Num(tm.roughness as f64)));
             }
 
+            let alpha_str = match tm.alpha_mode {
+                TexAlphaMode::Opaque => "OPAQUE",
+                TexAlphaMode::Blend => "BLEND",
+                TexAlphaMode::Mask(_) => "MASK",
+            };
             let mut mf = vec![
                 ("name", JsonVal::Str(tm.name.clone())),
-                ("alphaMode", JsonVal::Str("OPAQUE".into())),
+                ("alphaMode", JsonVal::Str(alpha_str.into())),
                 ("pbrMetallicRoughness", obj(pbr_fields)),
             ];
+            if let TexAlphaMode::Mask(cutoff) = tm.alpha_mode {
+                mf.push(("alphaCutoff", JsonVal::Num(cutoff as f64)));
+            }
+            if tm.double_sided {
+                mf.push(("doubleSided", JsonVal::Bool(true)));
+            }
             if let Some(ot) = orm_tex {
                 mf.push((
                     "occlusionTexture",
@@ -766,6 +823,24 @@ fn build_gltf_payload(
             }
             if let Some(nt) = nm_tex {
                 mf.push(("normalTexture", obj(vec![("index", JsonVal::Int(nt))])));
+            }
+            if tm.emissive_strength > 1e-4 {
+                let ef = tm.emissive_strength.min(1.0) as f64;
+                mf.push(("emissiveTexture", obj(vec![("index", JsonVal::Int(bc_tex))])));
+                mf.push((
+                    "emissiveFactor",
+                    JsonVal::Arr(vec![JsonVal::Num(ef), JsonVal::Num(ef), JsonVal::Num(ef)]),
+                ));
+                if tm.emissive_strength > 1.0 + 1e-4 {
+                    use_hdr_emissive = true;
+                    mf.push((
+                        "extensions",
+                        obj(vec![(
+                            "KHR_materials_emissive_strength",
+                            obj(vec![("emissiveStrength", JsonVal::Num(tm.emissive_strength as f64))]),
+                        )]),
+                    ));
+                }
             }
             let mi = materials.len();
             materials.push(obj(mf));
@@ -824,6 +899,7 @@ fn build_gltf_payload(
             }
             Some(out)
         };
+        let include_ao = mesh.has_baked_ao;
         let mut prims = Vec::new();
         if !opq.is_empty() {
             let sk_arg = all_skins.map(|_| opq_sk.as_slice());
@@ -831,6 +907,7 @@ fn build_gltf_payload(
             let mut p = append_primitive_buffers(
                 &opq,
                 false,
+                include_ao,
                 sk_arg,
                 m_arg.as_deref(),
                 &mut bin,
@@ -848,6 +925,7 @@ fn build_gltf_payload(
             let mut p = append_primitive_buffers(
                 &trn,
                 false,
+                include_ao,
                 sk_arg,
                 m_arg.as_deref(),
                 &mut bin,
@@ -869,6 +947,7 @@ fn build_gltf_payload(
             let mut p = append_primitive_buffers(
                 b_tris,
                 has_nm,
+                include_ao,
                 sk_arg,
                 m_arg.as_deref(),
                 &mut bin,
@@ -935,7 +1014,7 @@ fn build_gltf_payload(
     // Track which glTF node holds the root mesh (needed for glTF `weights` animation channel!)
     let mut root_mesh_node_idx: usize = 0;
 
-    let build_socket_node = |s_name: &str, t: Vec3, rot_deg: Vec3| -> JsonVal {
+    let build_socket_node = |s_name: &str, t: Vec3, q: [f32; 4]| -> JsonVal {
         let mut sf = vec![("name", JsonVal::Str(s_name.into()))];
         if t.len_sq() > 1e-12 {
             sf.push((
@@ -947,8 +1026,8 @@ fn build_gltf_payload(
                 ]),
             ));
         }
-        if rot_deg.len_sq() > 1e-12 {
-            let q = quat_from_euler_xyz_deg(rot_deg);
+        let is_ident = q[3].abs() > 1.0 - 1e-6 && (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) < 1e-10;
+        if !is_ident {
             sf.push((
                 "rotation",
                 JsonVal::Arr(vec![
@@ -1041,7 +1120,7 @@ fn build_gltf_payload(
             let local_t = sock.position - mesh.bones[bi].head;
             let s_idx = all_nodes.len();
             node_index_map.insert(sock.name.clone(), s_idx);
-            all_nodes.push(build_socket_node(&sock.name, local_t, sock.rotation_deg));
+            all_nodes.push(build_socket_node(&sock.name, local_t, sock.world_quat()));
         }
         pending_skin = Some((joint_node_ids, ibms, first_root_joint));
     }
@@ -1139,8 +1218,10 @@ fn build_gltf_payload(
                         ]),
                     ));
                 }
-                if sock.rotation_deg.len_sq() > 1e-12 {
-                    let q = quat_from_euler_xyz_deg(sock.rotation_deg);
+                let q = sock.world_quat();
+                let is_ident =
+                    q[3].abs() > 1.0 - 1e-6 && (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) < 1e-10;
+                if !is_ident {
                     sf.push((
                         "rotation",
                         JsonVal::Arr(vec![
@@ -1180,7 +1261,7 @@ fn build_gltf_payload(
         }
         let idx = all_nodes.len();
         node_index_map.insert(sock.name.clone(), idx);
-        all_nodes.push(build_socket_node(&sock.name, sock.position, sock.rotation_deg));
+        all_nodes.push(build_socket_node(&sock.name, sock.position, sock.world_quat()));
         root_children.push(JsonVal::Int(idx as i64));
     }
 
@@ -1204,6 +1285,7 @@ fn build_gltf_payload(
         let col_refs: Vec<&Triangle> = col.tris.iter().collect();
         let mut col_prim = append_primitive_buffers(
             &col_refs,
+            false,
             false,
             None,
             None,

@@ -1,9 +1,11 @@
 pub mod anim;
+pub mod ao;
 pub mod csg;
 pub mod curves;
 pub mod geom;
 pub mod gltf;
 pub mod hull;
+pub mod lod;
 pub mod morph;
 pub mod palette;
 pub mod parser;

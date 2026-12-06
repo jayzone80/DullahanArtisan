@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 160">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1022"/>
+      <stop offset="55%" stop-color="#141834"/>
+      <stop offset="100%" stop-color="#22102c"/>
+    </linearGradient>
+    <linearGradient id="cyanPink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00f2ff"/>
+      <stop offset="50%" stop-color="#ff2ca8"/>
+      <stop offset="100%" stop-color="#ffe266"/>
+    </linearGradient>
+    <linearGradient id="sunGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe66d"/>
+      <stop offset="55%" stop-color="#ff4d94"/>
+      <stop offset="100%" stop-color="#b81eff"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+  </defs>
+
+  <!-- Dark neon display backing & glowing double frame -->
+  <rect x="4" y="4" width="504" height="152" rx="14" fill="url(#bg)" stroke="url(#cyanPink)" stroke-width="5"/>
+  <rect x="14" y="14" width="484" height="132" rx="8" fill="none" stroke="#00f0ff" stroke-opacity="0.35" stroke-width="2"/>
+
+  <!-- Subtle horizontal scanlines -->
+  <g stroke="#29e7ff" stroke-opacity="0.14" stroke-width="2">
+    <line x1="20" y1="36" x2="492" y2="36"/>
+    <line x1="20" y1="56" x2="492" y2="56"/>
+    <line x1="20" y1="76" x2="492" y2="76"/>
+    <line x1="20" y1="96" x2="492" y2="96"/>
+    <line x1="20" y1="116" x2="492" y2="116"/>
+    <line x1="20" y1="136" x2="492" y2="136"/>
+  </g>
+
+  <!-- Left Emblem: Sliced Synthwave Sun + Cyber Torii / Oni Crest -->
+  <g transform="translate(88, 80)">
+    <circle cx="0" cy="0" r="50" fill="url(#sunGrad)" filter="url(#glow)" opacity="0.65"/>
+    <circle cx="0" cy="0" r="46" fill="url(#sunGrad)"/>
+    <!-- Horizontal sun-slice cutouts -->
+    <rect x="-48" y="8" width="96" height="5" fill="#12162e"/>
+    <rect x="-48" y="20" width="96" height="7" fill="#12162e"/>
+    <rect x="-48" y="33" width="96" height="9" fill="#12162e"/>
+    <!-- Sharp cyber diamond visor + twin horn chevrons -->
+    <polygon points="0,-32 32,0 0,32 -32,0" fill="none" stroke="#00f4ff" stroke-width="5" stroke-linejoin="round"/>
+    <polygon points="0,-16 16,0 0,16 -16,0" fill="#00f4ff"/>
+    <path d="M -42,-28 L -18,-38 L 0,-26 L 18,-38 L 42,-28" fill="none" stroke="#fff29e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Center-Right: Bold Geometric Neon Cyber-Glyphs (zero <text>, pure vector strokes!) -->
+  <!-- Soft bloom underlay -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)" opacity="0.75">
+    <!-- Glyph 1 (Cyan) -->
+    <path d="M 164,44 L 222,44 M 193,30 L 193,124 M 168,76 L 218,76 M 170,118 L 193,92 L 220,120" stroke="#00f4ff" stroke-width="11"/>
+    <!-- Glyph 2 (Magenta) -->
+    <path d="M 248,38 L 306,38 L 296,118 L 254,118 Z M 244,78 L 310,78 M 277,38 L 277,128" stroke="#ff2aa6" stroke-width="11"/>
+    <!-- Glyph 3 (Amber-Gold) -->
+    <path d="M 332,42 L 388,42 L 352,120 M 342,76 L 386,76 M 368,88 L 394,122" stroke="#ffe162" stroke-width="11"/>
+    <!-- Glyph 4 (Neon Lime Signal Bars + Circuit Node) -->
+    <path d="M 420,40 L 474,40 M 420,76 L 466,76 M 420,112 L 478,112 M 446,40 L 446,112" stroke="#3dff9e" stroke-width="11"/>
+  </g>
+  <!-- Crisp bright core strokes -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 164,44 L 222,44 M 193,30 L 193,124 M 168,76 L 218,76 M 170,118 L 193,92 L 220,120" stroke="#b6ffff" stroke-width="5.5"/>
+    <path d="M 248,38 L 306,38 L 296,118 L 254,118 Z M 244,78 L 310,78 M 277,38 L 277,128" stroke="#ffb3e2" stroke-width="5.5"/>
+    <path d="M 332,42 L 388,42 L 352,120 M 342,76 L 386,76 M 368,88 L 394,122" stroke="#fff4b8" stroke-width="5.5"/>
+    <path d="M 420,40 L 474,40 M 420,76 L 466,76 M 420,112 L 478,112 M 446,40 L 446,112" stroke="#c8ffe4" stroke-width="5.5"/>
+  </g>
+
+  <!-- Corner tech ticks & status pips -->
+  <circle cx="476" cy="28" r="5" fill="#ff2aa6"/>
+  <circle cx="458" cy="28" r="5" fill="#00f4ff"/>
+  <rect x="160" y="134" width="120" height="5" rx="2.5" fill="#00f4ff"/>
+  <rect x="292" y="134" width="76" height="5" rx="2.5" fill="#ff2aa6"/>
+  <rect x="380" y="134" width="98" height="5" rx="2.5" fill="#ffe162"/>
+</svg>

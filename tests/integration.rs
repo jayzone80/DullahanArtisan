@@ -45,7 +45,13 @@ fn palette_and_all_example_models_build_validate_render() {
         let (glb, stats_glb) = export_glb(&parsed.mesh, &p, &parsed.name, None).unwrap();
         let rep_glb = validate_glb_bytes(&glb).unwrap();
         assert!(rep_glb.is_ok(), "{mdl} GLB errors: {:?}", rep_glb.errors);
-        assert_eq!(rep_glb.images_checked, 3);
+        let expected_imgs = 3 + parsed
+            .mesh
+            .textures
+            .iter()
+            .map(|tm| 1 + tm.orm_png.is_some() as usize + tm.normal_png.is_some() as usize)
+            .sum::<usize>();
+        assert_eq!(rep_glb.images_checked, expected_imgs);
 
         let (gltf, stats_gltf) = export_gltf_json(&parsed.mesh, &p, &parsed.name, None).unwrap();
         let rep_gltf = validate_gltf_json_str(&gltf).unwrap();
@@ -1075,4 +1081,188 @@ end
     opts.height = 180;
     opts.show_colliders = true;
     assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
+}
+
+#[test]
+fn grp_sockets_inherit_transforms_mirror_and_export_gltf_quaternions() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+grp @turret 2,1,3 r=0,90,0
+  box steel_mid 0,0,0 1,0.5,1
+  socket Mount 0.5,0,0 r=0,0,0
+end
+
+grp @wing_pod 1.5,0.5,0 m=x
+  box brass_gold 0,0,0 0.4,0.2,0.8
+  socket Thruster_L 0,0,-0.45
+end
+"#;
+    let parsed = compile_model(src, "grp_sockets", &pal).unwrap();
+    assert_eq!(parsed.mesh.sockets.len(), 3);
+
+    let mount = parsed.mesh.sockets.iter().find(|s| s.name == "Mount").unwrap();
+    // Local (0.5,0,0) rotated +90 deg around Y -> (0,0,-0.5), plus (2,1,3) => (2, 1, 2.5)
+    assert!((mount.position.x - 2.0).abs() < 1e-3);
+    assert!((mount.position.y - 1.0).abs() < 1e-3);
+    assert!((mount.position.z - 2.5).abs() < 1e-3);
+
+    let tl = parsed.mesh.sockets.iter().find(|s| s.name == "Thruster_L").unwrap();
+    let tr = parsed.mesh.sockets.iter().find(|s| s.name == "Thruster_R").unwrap();
+    assert!((tl.position.x - 1.5).abs() < 1e-3);
+    assert!((tr.position.x - (-1.5)).abs() < 1e-3);
+
+    let (gltf_json, _) = export_gltf_json(&parsed.mesh, &pal, "grp_sockets", None).unwrap();
+    assert!(gltf_json.contains("\"name\":\"Mount\""));
+    assert!(gltf_json.contains("\"name\":\"Thruster_L\""));
+    assert!(gltf_json.contains("\"name\":\"Thruster_R\""));
+    // Mount inherited the 90 deg Y rotation -> glTF node must contain a rotation quaternion!
+    let root = dullahan_artisan::common::json::parse_json(&gltf_json).unwrap();
+    let nodes = root.get("nodes").unwrap().as_arr().unwrap();
+    let mount_node = nodes
+        .iter()
+        .find(|n| n.get("name").and_then(|v| v.as_str()) == Some("Mount"))
+        .unwrap();
+    let q = mount_node.get("rotation").unwrap().as_arr().unwrap();
+    assert_eq!(q.len(), 4);
+    assert!((q[1].as_f64().unwrap().abs() - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3);
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "grp_sockets", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}
+
+#[test]
+fn parameterized_def_macros_scope_expressions_and_material_params() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+$base_w = 1.2
+def portal w=2.0 h=3.0 mat=steel_mid
+  box $mat -$w/2,$h/2,0 0.2,$h,0.3
+  box $mat  $w/2,$h/2,0 0.2,$h,0.3
+  box $mat 0,$h+0.1,0 $w+0.2,0.2,0.34
+end
+
+use @narrow portal 0,0,0 w=$base_w h=2.0 mat=wood_oak
+use @wide   portal 4,0,0 w=$base_w*2.5 h=4.0 mat=brass_gold
+"#;
+    let parsed = compile_model(src, "param_def", &pal).unwrap();
+    let bb_n = parsed.mesh.part_bounds.get("narrow").unwrap();
+    let bb_w = parsed.mesh.part_bounds.get("wide").unwrap();
+    // Narrow: width = 1.2 + 0.2 = 1.4, height = 2.0 + 0.2 = 2.2
+    assert!((bb_n.size().x - 1.4).abs() < 1e-3, "narrow width={}", bb_n.size().x);
+    assert!((bb_n.size().y - 2.2).abs() < 1e-3, "narrow height={}", bb_n.size().y);
+    // Wide: width = 3.0 + 0.2 = 3.2, height = 4.0 + 0.2 = 4.2
+    assert!((bb_w.size().x - 3.2).abs() < 1e-3, "wide width={}", bb_w.size().x);
+    assert!((bb_w.size().y - 4.2).abs() < 1e-3, "wide height={}", bb_w.size().y);
+
+    let oak_uv = pal.resolve_mat("wood_oak").unwrap().uv;
+    let brass_uv = pal.resolve_mat("brass_gold").unwrap().uv;
+    assert!(parsed.mesh.tris.iter().any(|t| (t.uv.x - oak_uv.x).abs() < 1e-4 && (t.uv.y - oak_uv.y).abs() < 1e-4));
+    assert!(parsed.mesh.tris.iter().any(|t| (t.uv.x - brass_uv.x).abs() < 1e-4 && (t.uv.y - brass_uv.y).abs() < 1e-4));
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "param_def", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+}
+
+#[test]
+fn svg_decal_quads_and_emissive_hdr_export_and_render() {
+    let dir = std::env::temp_dir().join("artisan_test_svg_decal");
+    std::fs::create_dir_all(&dir).unwrap();
+    let svg_path = dir.join("sign.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 64">
+  <rect x="4" y="4" width="120" height="56" rx="10" fill="#101828" stroke="#00f0ff" stroke-width="4"/>
+  <polygon points="36,16 52,32 36,48 20,32" fill="#ff2a98"/>
+  <rect x="66" y="18" width="44" height="10" rx="3" fill="#00f0ff"/>
+  <rect x="66" y="36" width="32" height="10" rx="3" fill="#ffe066"/>
+</svg>"##,
+    )
+    .unwrap();
+    let mdl_path = dir.join("sign_test.mdl");
+    let pal_abs = std::fs::canonicalize(Path::new("examples/palette.pal")).unwrap();
+    std::fs::write(
+        &mdl_path,
+        format!(
+            "pal {}\n\
+             tex badge sign.svg res=128 alpha=mask\n\
+             box @frame iron_dark 0,1.0,-0.08 2.2,1.1,0.12\n\
+             decal @holo sign.svg 0,1.0,0.02 2.0,1.0 res=128 emit=3.8 alpha=blend bend=18:x:z ds=1\n\
+             quad @badge_q badge -0.5:0.1:0.2 0.5:0.1:0.2 0.5:0.6:0.2 -0.5:0.6:0.2\n",
+            pal_abs.display()
+        ),
+    )
+    .unwrap();
+
+    let (parsed, pal, _) = load_and_compile_model(&mdl_path, None).unwrap();
+    assert_eq!(parsed.mesh.textures.len(), 2);
+
+    let (gltf_json, stats) = export_gltf_json(&parsed.mesh, &pal, "sign_test", None).unwrap();
+    assert!(stats.draw_calls >= 3);
+    assert!(gltf_json.contains("KHR_materials_emissive_strength"));
+    assert!(gltf_json.contains("\"alphaMode\":\"BLEND\""));
+    assert!(gltf_json.contains("\"alphaMode\":\"MASK\""));
+    assert!(validate_gltf_json_str(&gltf_json).unwrap().is_ok());
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "sign_test", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+
+    let mut opts = RenderOptions::default();
+    opts.width = 240;
+    opts.height = 180;
+    assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
+}
+
+#[test]
+fn baked_vertex_ao_exports_color0_and_renders_crevice_shading() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+ao strength=0.8 radius=1.6 samples=24
+box @floor stone_mid 0,0.1,0 4.0,0.2,4.0
+box @pillar stone_light 0,1.2,0 1.0,2.0,1.0
+"#;
+    let mut parsed = compile_model(src, "ao_test", &pal).unwrap();
+    let ao_opts = parsed.ao_options.expect("expected ao directive to be parsed");
+    dullahan_artisan::mesh::ao::bake_mesh_ao(&mut parsed.mesh, &ao_opts);
+    assert!(parsed.mesh.has_baked_ao);
+
+    let (gltf_json, _) = export_gltf_json(&parsed.mesh, &pal, "ao_test", None).unwrap();
+    assert!(gltf_json.contains("\"COLOR_0\""));
+    assert!(gltf_json.contains("\"normalized\":true"));
+    assert!(validate_gltf_json_str(&gltf_json).unwrap().is_ok());
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "ao_test", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+
+    let mut opts = RenderOptions::default();
+    opts.width = 240;
+    opts.height = 180;
+    assert!(inspect_and_verify_png(&render_to_png(&parsed.mesh, &pal, &opts)).is_ok());
+}
+
+#[test]
+fn qem_auto_lod_preserves_materials_and_validates_glb_chain() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+    let src = r#"
+ico @dome steel_mid 0,1.0,0 1.0 sub=3 sm=1
+cyl @pedestal brass_gold 0,0.3,0 0.7,0.6 seg=24 bev=0.05 wn=1
+node Rotor 0,2.2,0
+  ico red_paint 0,0,0 0.45 sub=2 sm=1
+end
+"#;
+    let parsed = compile_model(src, "lod_test", &pal).unwrap();
+    let orig = parsed.mesh.total_visual_tris();
+    assert!(orig > 1500, "expected >1500 tris for LOD test, got {orig}");
+
+    let lod1 = dullahan_artisan::mesh::lod::decimate_mesh_lod(&parsed.mesh, orig / 2);
+    let lod2 = dullahan_artisan::mesh::lod::decimate_mesh_lod(&parsed.mesh, orig / 4);
+    assert!(lod1.total_visual_tris() < orig * 65 / 100, "lod1 tris={}", lod1.total_visual_tris());
+    assert!(lod2.total_visual_tris() < lod1.total_visual_tris(), "lod2 tris={}", lod2.total_visual_tris());
+    assert_eq!(lod1.nodes.len(), 1);
+    assert_eq!(lod2.nodes.len(), 1);
+
+    for (tag, lm) in [("lod1", &lod1), ("lod2", &lod2)] {
+        let (glb, _) = export_glb(lm, &pal, tag, None).unwrap();
+        let rep = validate_glb_bytes(&glb).unwrap();
+        assert!(rep.is_ok(), "{tag} GLB errors: {:?}", rep.errors);
+    }
 }

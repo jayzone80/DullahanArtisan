@@ -5,12 +5,13 @@ use crate::common::expr::ExprEnv;
 use crate::common::math::{Aabb, Mat4, Vec2, Vec3};
 use crate::common::png::decode_png;
 use crate::mesh::anim::{AnimAction, AnimEvent, AnimKeyframe, InterpMode};
+use crate::mesh::ao::AoOptions;
 use crate::mesh::csg::{apply_csg, simplify_coplanar_mesh, CsgOp};
 use crate::mesh::curves::{
     eval_curve_2d, eval_curve_3d, eval_stations_3d, sample_curve_frames_arc_length, CurveMode,
     CurveStation,
 };
-use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, Socket, TexMaterial};
+use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, Socket, TexAlphaMode, TexMaterial};
 use crate::mesh::hull::build_convex_hull;
 use crate::mesh::morph::{build_morph_target, MorphKeyframe, MorphOp};
 use crate::mesh::palette::{Palette, ResolvedMat};
@@ -22,8 +23,17 @@ use crate::mesh::primitives::{
 use crate::mesh::sdf::{build_sdf_mesh, SdfOp, SdfPrim, SdfShape};
 use crate::mesh::skel::{mirror_bone_name, Bone, IkKeyframe};
 use crate::mesh::subdiv::{apply_catmull_clark, CreaseSpec};
+use crate::svg::parser::parse_svg;
+use crate::svg::raster::{render_svg_png, SvgRenderOptions};
 use crate::tex::bake::bake_texture;
 use crate::tex::parser::load_tex_file;
+
+#[derive(Debug, Clone)]
+struct DefTemplate {
+    /// Declared parameters `(lowercase_name, optional_default_str)` from `def <name> [p1=v1 p2 ...]`.
+    params: Vec<(String, Option<String>)>,
+    body: Vec<RawLine>,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct TexBand {
@@ -42,6 +52,7 @@ pub struct ParsedModel {
     pub palette_rel: Option<String>,
     pub mesh: Mesh,
     pub part_count: usize,
+    pub ao_options: Option<AoOptions>,
 }
 
 #[derive(Debug, Clone)]
@@ -235,10 +246,26 @@ fn is_kit_include_line(tokens: &[String]) -> Option<&str> {
     None
 }
 
+fn parse_def_params(tokens: &[String]) -> Vec<(String, Option<String>)> {
+    let mut params = Vec::new();
+    for tok in tokens {
+        let clean = tok.strip_prefix('$').unwrap_or(tok);
+        if let Some((k, v)) = clean.split_once('=') {
+            let name = k.trim().strip_prefix('$').unwrap_or(k.trim()).to_ascii_lowercase();
+            if !name.is_empty() {
+                params.push((name, Some(v.to_string())));
+            }
+        } else if !clean.is_empty() {
+            params.push((clean.to_ascii_lowercase(), None));
+        }
+    }
+    params
+}
+
 fn load_mdl_kit_recursive(
     kit_path: &Path,
     env: &mut ExprEnv,
-    defs: &mut HashMap<String, Vec<RawLine>>,
+    defs: &mut HashMap<String, DefTemplate>,
     visited: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
     let canon = std::fs::canonicalize(kit_path).unwrap_or_else(|_| kit_path.to_path_buf());
@@ -288,9 +315,10 @@ fn load_mdl_kit_recursive(
                 ));
             }
             let def_name = raw_lines[i].tokens[1].clone();
+            let params = parse_def_params(&raw_lines[i].tokens[2..]);
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, "def")
                 .map_err(|e| format!("kit '{}': {e}", kit_path.display()))?;
-            defs.insert(def_name, body);
+            defs.insert(def_name, DefTemplate { params, body });
             i = next_i;
         } else if matches!(
             op.as_str(),
@@ -317,10 +345,11 @@ pub fn compile_model_with_dir(
     cli_overrides: &HashMap<String, String>,
 ) -> Result<ParsedModel, String> {
     let mut env = ExprEnv::new();
-    let mut defs: HashMap<String, Vec<RawLine>> = HashMap::new();
+    let mut defs: HashMap<String, DefTemplate> = HashMap::new();
     let mut visited_kits: HashSet<PathBuf> = HashSet::new();
     let mut raw_lines = Vec::new();
     let mut pal_rel = None;
+    let mut ao_options: Option<AoOptions> = None;
     let mut tex_decls: Vec<RawLine> = Vec::new();
     let mut band_decls: Vec<RawLine> = Vec::new();
     let mut scan_skin_depth: usize = 0;
@@ -344,6 +373,33 @@ pub fn compile_model_with_dir(
             if let Some(p) = tokens.get(1) {
                 pal_rel = Some(p.clone());
             }
+            continue;
+        }
+        if tokens[0].eq_ignore_ascii_case("ao") {
+            let mut opts = ao_options.unwrap_or_default();
+            let mut disabled = false;
+            for tok in &tokens[1..] {
+                if let Some((k, v)) = tok.split_once('=') {
+                    match k.to_ascii_lowercase().as_str() {
+                        "strength" | "s" | "str" => {
+                            opts.strength = env.eval_f32(v).map_err(|e| format!("line {lineno}: {e}"))?;
+                        }
+                        "radius" | "r" | "rad" => {
+                            opts.radius = env.eval_f32(v).map_err(|e| format!("line {lineno}: {e}"))?;
+                        }
+                        "samples" | "n" => {
+                            opts.samples = env.eval_f32(v).map_err(|e| format!("line {lineno}: {e}"))?.round().max(4.0) as usize;
+                        }
+                        "min" | "floor" => {
+                            opts.min_ao = env.eval_f32(v).map_err(|e| format!("line {lineno}: {e}"))?;
+                        }
+                        _ => {}
+                    }
+                } else if tok == "0" || tok.eq_ignore_ascii_case("off") || tok.eq_ignore_ascii_case("false") {
+                    disabled = true;
+                }
+            }
+            ao_options = if disabled { None } else { Some(opts) };
             continue;
         }
         if tokens[0].eq_ignore_ascii_case("tex") || tokens[0].eq_ignore_ascii_case("texture") {
@@ -384,8 +440,9 @@ pub fn compile_model_with_dir(
                 return Err(format!("line {lineno}: 'def' requires a template name"));
             }
             let def_name = raw_lines[i].tokens[1].clone();
+            let params = parse_def_params(&raw_lines[i].tokens[2..]);
             let (body, next_i) = collect_block(&raw_lines, i + 1, lineno, "def")?;
-            defs.insert(def_name, body);
+            defs.insert(def_name, DefTemplate { params, body });
             i = next_i;
         } else if op == "skel" || op == "rig" {
             let lineno = raw_lines[i].lineno;
@@ -559,13 +616,13 @@ pub fn compile_model_with_dir(
         }
     }
 
-    // Load declared PBR texture sets (`tex <name> <path.tex|png_prefix> [tile=w,h] [res=N]`)
+    // Load declared PBR texture sets (`tex <name> <path.tex|path.svg|png_prefix> [tile=w,h] [res=N] [emit=S] [alpha=blend|mask|opaque] [rough=R] [metal=M] [ds=0|1]`)
     let mut textures: Vec<TexMaterial> = Vec::new();
     let mut tex_map: HashMap<String, u16> = HashMap::new();
     for tl in &tex_decls {
         if tl.tokens.len() < 3 {
             return Err(format!(
-                "line {}: tex requires <name> <path.tex|png_prefix> [tile=w,h] [res=N]",
+                "line {}: tex requires <name> <path.tex|path.svg|png_prefix> [tile=w,h] [res=N]",
                 tl.lineno
             ));
         }
@@ -573,6 +630,11 @@ pub fn compile_model_with_dir(
         let rel_path = &tl.tokens[2];
         let mut tile_override: Option<(f32, f32)> = None;
         let mut res_override: Option<u32> = None;
+        let mut emit_override: Option<f32> = None;
+        let mut alpha_override: Option<TexAlphaMode> = None;
+        let mut rough_override: Option<f32> = None;
+        let mut metal_override: Option<f32> = None;
+        let mut ds_override: Option<bool> = None;
         for tok in &tl.tokens[3..] {
             if let Some((k, v)) = tok.split_once('=') {
                 match k.to_ascii_lowercase().as_str() {
@@ -591,6 +653,21 @@ pub fn compile_model_with_dir(
                                 .max(32),
                         );
                     }
+                    "emit" | "es" | "emissive" => {
+                        emit_override = Some(env.eval_f32(v).map_err(|e| format!("line {}: {e}", tl.lineno))?.max(0.0));
+                    }
+                    "alpha" => {
+                        alpha_override = Some(parse_tex_alpha_mode(v, tl.lineno)?);
+                    }
+                    "rough" | "roughness" => {
+                        rough_override = Some(env.eval_f32(v).map_err(|e| format!("line {}: {e}", tl.lineno))?.clamp(0.04, 1.0));
+                    }
+                    "metal" | "metallic" => {
+                        metal_override = Some(env.eval_f32(v).map_err(|e| format!("line {}: {e}", tl.lineno))?.clamp(0.0, 1.0));
+                    }
+                    "ds" | "double" => {
+                        ds_override = Some(v == "1" || v.eq_ignore_ascii_case("true"));
+                    }
                     _ => {}
                 }
             }
@@ -603,6 +680,21 @@ pub fn compile_model_with_dir(
         if let Some((tw, th)) = tile_override {
             tm.tile_w = tw.max(0.05);
             tm.tile_h = th.max(0.05);
+        }
+        if let Some(es) = emit_override {
+            tm.emissive_strength = es;
+        }
+        if let Some(am) = alpha_override {
+            tm.alpha_mode = am;
+        }
+        if let Some(r) = rough_override {
+            tm.roughness = r;
+        }
+        if let Some(m) = metal_override {
+            tm.metallic = m;
+        }
+        if let Some(ds) = ds_override {
+            tm.double_sided = ds;
         }
         let tid = textures.len() as u16;
         tex_map.insert(tname.to_ascii_lowercase(), tid);
@@ -657,9 +749,11 @@ pub fn compile_model_with_dir(
         cli_overrides,
         bones: &bones,
         bone_map: &bone_map,
-        textures: &textures,
+        base_dir,
+        textures: &mut textures,
         tex_map: &tex_map,
         band_map: &band_map,
+        decal_cache: HashMap::new(),
         env,
         part_count: 0,
     };
@@ -874,18 +968,21 @@ pub fn compile_model_with_dir(
         palette_rel: pal_rel,
         mesh,
         part_count,
+        ao_options,
     })
 }
 
 struct EvalCtx<'a> {
     palette: &'a Palette,
-    defs: &'a HashMap<String, Vec<RawLine>>,
+    defs: &'a HashMap<String, DefTemplate>,
     cli_overrides: &'a HashMap<String, String>,
     bones: &'a [Bone],
     bone_map: &'a HashMap<String, u16>,
-    textures: &'a [TexMaterial],
+    base_dir: Option<&'a Path>,
+    textures: &'a mut Vec<TexMaterial>,
     tex_map: &'a HashMap<String, u16>,
     band_map: &'a HashMap<String, TexBand>,
+    decal_cache: HashMap<String, u16>,
     env: ExprEnv,
     part_count: usize,
 }
@@ -1583,22 +1680,66 @@ impl<'a> EvalCtx<'a> {
             }
 
             if op == "use" {
-                let (tag, def_name, pos, flags) =
+                let (tag, def_name, pos, flags, param_args) =
                     self.parse_use_line(&line.tokens[1..], lineno)?;
-                let body = self.defs.get(&def_name).ok_or_else(|| {
+                let def_tmpl = self.defs.get(&def_name).ok_or_else(|| {
                     format!("line {lineno}: unknown def template '{def_name}'")
                 })?;
                 let mut merged_ov = overrides.clone();
                 for (k, v) in &flags.color_overrides {
                     merged_ov.insert(k.clone(), v.clone());
                 }
-                let mut child_mesh = self.eval_lines(body, inherited_mat, &merged_ov, depth + 1)?;
+                let saved_env = self.env.clone();
+                let mut str_subs: HashMap<String, String> = HashMap::new();
+                for (pname, def_default) in &def_tmpl.params {
+                    let raw_val = param_args
+                        .get(pname)
+                        .or_else(|| flags.extras.get(pname))
+                        .or(def_default.as_ref())
+                        .ok_or_else(|| {
+                            format!(
+                                "line {lineno}: use '{def_name}' missing required parameter '{pname}'"
+                            )
+                        })?;
+                    if let Ok(num) = saved_env.eval_f32(raw_val) {
+                        self.env.set(pname, num as f64);
+                    } else {
+                        str_subs.insert(pname.clone(), raw_val.clone());
+                    }
+                }
+                // Also accept extra explicit `$k=v` params passed on `use` even if undeclared
+                for (k, v) in &param_args {
+                    if !def_tmpl.params.iter().any(|(p, _)| p == k) {
+                        if let Ok(num) = saved_env.eval_f32(v) {
+                            self.env.set(k, num as f64);
+                        } else {
+                            str_subs.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                let sub_body: Vec<RawLine>;
+                let body_ref: &[RawLine] = if str_subs.is_empty() {
+                    &def_tmpl.body
+                } else {
+                    sub_body = substitute_def_tokens(&def_tmpl.body, &str_subs);
+                    &sub_body
+                };
+                let eval_res = self.eval_lines(body_ref, inherited_mat, &merged_ov, depth + 1);
+                self.env = saved_env;
+                let mut child_mesh = eval_res?;
                 apply_deformers(&mut child_mesh, &flags);
                 let anchor_shift = compute_anchor_shift(&child_mesh, flags.anchor.as_ref().unwrap_or(&Anchor::Origin));
                 if anchor_shift.len_sq() > 1e-10 {
                     child_mesh.translate(anchor_shift);
                 }
                 emit_instanced(&mut out, &child_mesh, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+                i += 1;
+                continue;
+            }
+
+            if op == "decal" || op == "svg" {
+                self.eval_decal(&mut out, &line.tokens[1..], lineno)?;
+                self.part_count += 1;
                 i += 1;
                 continue;
             }
@@ -2066,15 +2207,52 @@ impl<'a> EvalCtx<'a> {
                 i = next_i;
                 placed
             } else if head_op == "use" {
-                let (_tag, def_name, pos, flags) = self.parse_use_line(&sub_tokens[1..], lineno)?;
-                let body = self.defs.get(&def_name).ok_or_else(|| {
+                let (_tag, def_name, pos, flags, param_args) =
+                    self.parse_use_line(&sub_tokens[1..], lineno)?;
+                let def_tmpl = self.defs.get(&def_name).ok_or_else(|| {
                     format!("line {lineno}: unknown def template '{def_name}'")
                 })?;
                 let mut merged_ov = overrides.clone();
                 for (k, v) in &flags.color_overrides {
                     merged_ov.insert(k.clone(), v.clone());
                 }
-                let mut m = self.eval_lines(body, item_mat, &merged_ov, depth + 1)?;
+                let saved_env = self.env.clone();
+                let mut str_subs: HashMap<String, String> = HashMap::new();
+                for (pname, def_default) in &def_tmpl.params {
+                    let raw_val = param_args
+                        .get(pname)
+                        .or_else(|| flags.extras.get(pname))
+                        .or(def_default.as_ref())
+                        .ok_or_else(|| {
+                            format!(
+                                "line {lineno}: use '{def_name}' missing required parameter '{pname}'"
+                            )
+                        })?;
+                    if let Ok(num) = saved_env.eval_f32(raw_val) {
+                        self.env.set(pname, num as f64);
+                    } else {
+                        str_subs.insert(pname.clone(), raw_val.clone());
+                    }
+                }
+                for (k, v) in &param_args {
+                    if !def_tmpl.params.iter().any(|(p, _)| p == k) {
+                        if let Ok(num) = saved_env.eval_f32(v) {
+                            self.env.set(k, num as f64);
+                        } else {
+                            str_subs.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                let sub_body: Vec<RawLine>;
+                let body_ref: &[RawLine] = if str_subs.is_empty() {
+                    &def_tmpl.body
+                } else {
+                    sub_body = substitute_def_tokens(&def_tmpl.body, &str_subs);
+                    &sub_body
+                };
+                let eval_res = self.eval_lines(body_ref, item_mat, &merged_ov, depth + 1);
+                self.env = saved_env;
+                let mut m = eval_res?;
                 apply_deformers(&mut m, &flags);
                 let ash = compute_anchor_shift(&m, flags.anchor.as_ref().unwrap_or(&Anchor::Origin));
                 if ash.len_sq() > 1e-10 {
@@ -2365,12 +2543,19 @@ impl<'a> EvalCtx<'a> {
         &self,
         args: &[String],
         lineno: usize,
-    ) -> Result<(Option<String>, String, Vec3, CommonFlags), String> {
+    ) -> Result<(Option<String>, String, Vec3, CommonFlags, HashMap<String, String>), String> {
         let mut idx = 0usize;
         let tag = take_tag(args, &mut idx);
         let mut pos_args = Vec::new();
         let mut flag_tokens = Vec::new();
+        let mut param_args: HashMap<String, String> = HashMap::new();
         for tok in &args[idx..] {
+            if let Some(rest) = tok.strip_prefix('$') {
+                if let Some((k, v)) = rest.split_once('=') {
+                    param_args.insert(k.trim().to_ascii_lowercase(), v.to_string());
+                    continue;
+                }
+            }
             if is_flag_token(tok) {
                 flag_tokens.push(tok.clone());
             } else {
@@ -2387,7 +2572,129 @@ impl<'a> EvalCtx<'a> {
             Vec3::ZERO
         };
         let flags = parse_flags(&flag_tokens, &self.env, lineno)?;
-        Ok((tag, def_name, pos, flags))
+        Ok((tag, def_name, pos, flags, param_args))
+    }
+
+    fn eval_decal(&mut self, out: &mut Mesh, args: &[String], lineno: usize) -> Result<(), String> {
+        let mut idx = 0usize;
+        let tag = take_tag(args, &mut idx);
+        let mut pos_args = Vec::new();
+        let mut flag_tokens = Vec::new();
+        for tok in &args[idx..] {
+            if is_flag_token(tok) {
+                flag_tokens.push(tok.clone());
+            } else {
+                pos_args.push(tok.clone());
+            }
+        }
+        if pos_args.len() < 3 {
+            return Err(format!(
+                "line {lineno}: decal/svg requires <path.svg> <x,y,z> <w,h> [res=256] [emit=0] [alpha=blend|mask|opaque] [ds=0|1]"
+            ));
+        }
+        let flags = parse_flags(&flag_tokens, &self.env, lineno)?;
+        let rel_path = pos_args[0].trim_matches('"');
+        let pos = self.parse_vec3(&pos_args[1], lineno)?;
+        let dims = self.parse_vec2_or_scalar(&pos_args[2], lineno)?;
+        let w = dims.x.max(1e-4);
+        let h = dims.y.max(1e-4);
+
+        let res = self.opt_u32(&flags, "res", 256, lineno)?.clamp(16, 2048);
+        let emit = self
+            .opt_f32(&flags, "emit", 0.0, lineno)?
+            .max(0.0);
+        let alpha_mode = match flags.extras.get("alpha") {
+            Some(s) => parse_tex_alpha_mode(s, lineno)?,
+            None => TexAlphaMode::Blend,
+        };
+        let rough = self.opt_f32(&flags, "rough", if emit > 0.0 { 0.22 } else { 0.45 }, lineno)?.clamp(0.04, 1.0);
+        let metal = self.opt_f32(&flags, "metal", 0.0, lineno)?.clamp(0.0, 1.0);
+        let ds = self.opt_bool(&flags, "ds", false);
+        let off = self.opt_f32(&flags, "off", 0.002, lineno)?;
+
+        let full_path = self
+            .base_dir
+            .map(|d| d.join(rel_path))
+            .unwrap_or_else(|| PathBuf::from(rel_path));
+        let alpha_tag = match alpha_mode {
+            TexAlphaMode::Opaque => "opaque".to_string(),
+            TexAlphaMode::Blend => "blend".to_string(),
+            TexAlphaMode::Mask(c) => format!("mask:{c:.3}"),
+        };
+        let cache_key = format!(
+            "{}|{res}|{emit:.3}|{alpha_tag}|{rough:.3}|{metal:.3}|{ds}",
+            full_path.to_string_lossy()
+        );
+        let tex_id = if let Some(&existing) = self.decal_cache.get(&cache_key) {
+            existing
+        } else {
+            let stem = full_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("decal");
+            let mat_name = format!("decal_{stem}_{}", self.textures.len());
+            let mut tm = load_svg_tex_material(&mat_name, &full_path, Some(res))
+                .map_err(|e| format!("line {lineno}: {e}"))?;
+            tm.emissive_strength = emit;
+            tm.alpha_mode = alpha_mode;
+            tm.roughness = rough;
+            tm.metallic = metal;
+            tm.double_sided = ds;
+            tm.clamp_uv = true;
+            let id = self.textures.len() as u16;
+            self.textures.push(tm);
+            self.decal_cache.insert(cache_key, id);
+            id
+        };
+
+        let is_blend = matches!(alpha_mode, TexAlphaMode::Blend);
+        let hw = w * 0.5;
+        let hh = h * 0.5;
+        let mut local = Mesh::new();
+        // Front quad facing +Z with SVG upright (v=0 at +Y, v=1 at -Y)
+        let p0 = Vec3::new(-hw, -hh, if ds { off } else { 0.0 });
+        let p1 = Vec3::new(hw, -hh, if ds { off } else { 0.0 });
+        let p2 = Vec3::new(hw, hh, if ds { off } else { 0.0 });
+        let p3 = Vec3::new(-hw, hh, if ds { off } else { 0.0 });
+        local.add_quad_uv(
+            p0,
+            p1,
+            p2,
+            p3,
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            Some(tex_id),
+            is_blend,
+        );
+        if ds {
+            let b0 = Vec3::new(hw, -hh, -off);
+            let b1 = Vec3::new(-hw, -hh, -off);
+            let b2 = Vec3::new(-hw, hh, -off);
+            let b3 = Vec3::new(hw, hh, -off);
+            local.add_quad_uv(
+                b0,
+                b1,
+                b2,
+                b3,
+                Vec2::new(0.0, 1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(1.0, 0.0),
+                Vec2::new(0.0, 0.0),
+                Some(tex_id),
+                is_blend,
+            );
+        }
+
+        apply_deformers(&mut local, &flags);
+        let anchor = flags.anchor.as_ref().unwrap_or(&Anchor::Center);
+        let shift = compute_anchor_shift(&local, anchor);
+        if shift.len_sq() > 1e-10 {
+            local.translate(shift);
+        }
+        emit_instanced(out, &local, pos, &flags, tag.as_deref(), self.bones, self.bone_map, lineno)?;
+        Ok(())
     }
 
     fn eval_primitive(
@@ -2442,8 +2749,13 @@ impl<'a> EvalCtx<'a> {
         };
 
         let tex_binding = self.resolve_tex_or_band(mat_str, overrides);
-        let mat = if tex_binding.is_some() {
-            ResolvedMat { uv: Vec2::new(0.5, 0.5), is_translucent: false }
+        let mat = if let Some((tid, _)) = tex_binding {
+            let is_blend = self
+                .textures
+                .get(tid as usize)
+                .map(|tm| matches!(tm.alpha_mode, TexAlphaMode::Blend))
+                .unwrap_or(false);
+            ResolvedMat { uv: Vec2::new(0.5, 0.5), is_translucent: is_blend }
         } else {
             self.resolve_mat_name(mat_str, overrides, lineno)?
         };
@@ -3484,23 +3796,24 @@ fn emit_instanced(
         instances.push(base_trs);
     }
 
-    // Step 2: Compose mirror reflections across parent origin planes (tracking X mirror for L/R bone swapping!)
-    let mut mirror_mats: Vec<(Mat4, bool)> = vec![(Mat4::IDENTITY, false)];
+    // Step 2: Compose mirror reflections across parent origin planes (tracking X/Y/Z mirror for bone & socket renaming!)
+    let mut mirror_mats: Vec<(Mat4, bool, bool, bool)> = vec![(Mat4::IDENTITY, false, false, false)];
     for &ax in &flags.mirror {
-        let (refl, is_x) = match ax {
-            'x' => (Mat4::scale(Vec3::new(-1.0, 1.0, 1.0)), true),
-            'y' => (Mat4::scale(Vec3::new(1.0, -1.0, 1.0)), false),
-            'z' => (Mat4::scale(Vec3::new(1.0, 1.0, -1.0)), false),
+        let (refl, ix, iy, iz) = match ax {
+            'x' => (Mat4::scale(Vec3::new(-1.0, 1.0, 1.0)), true, false, false),
+            'y' => (Mat4::scale(Vec3::new(1.0, -1.0, 1.0)), false, true, false),
+            'z' => (Mat4::scale(Vec3::new(1.0, 1.0, -1.0)), false, false, true),
             _ => continue,
         };
         let cur = mirror_mats.clone();
-        for (mm, mx) in cur {
-            mirror_mats.push((refl.mul(mm), mx ^ is_x));
+        for (mm, mx, my, mz) in cur {
+            mirror_mats.push((refl.mul(mm), mx ^ ix, my ^ iy, mz ^ iz));
         }
     }
 
-    for (mm, flip_x) in &mirror_mats {
-        for inst in &instances {
+    let multi_inst = instances.len() > 1;
+    for &(mm, flip_x, flip_y, flip_z) in &mirror_mats {
+        for (inst_idx, inst) in instances.iter().enumerate() {
             let start_len = out.tris.len();
             let start_socks = out.sockets.len();
             out.append_transformed(local, mm.mul(*inst), tag);
@@ -3508,7 +3821,7 @@ fn emit_instanced(
                 if let Some(eb) = explicit_bone {
                     t.rigid_bone = Some(eb);
                 }
-                if *flip_x {
+                if flip_x {
                     if let Some(bi) = t.rigid_bone {
                         if let Some(b) = bones.get(bi as usize) {
                             let mir_name = mirror_bone_name(&b.name);
@@ -3519,9 +3832,14 @@ fn emit_instanced(
                     }
                 }
             }
-            if *flip_x {
-                for s in &mut out.sockets[start_socks..] {
-                    s.name = mirror_bone_name(&s.name);
+            for s in &mut out.sockets[start_socks..] {
+                if multi_inst {
+                    s.name = format!("{}_{}", s.name, inst_idx);
+                }
+                if flip_x || flip_y || flip_z {
+                    s.name = mirror_socket_name(&s.name, flip_x, flip_y, flip_z);
+                }
+                if flip_x {
                     if let Some(ref b) = s.bone {
                         let mb = mirror_bone_name(b);
                         if bone_map.contains_key(&mb) {
@@ -4031,18 +4349,145 @@ fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
     rgb
 }
 
+fn substitute_def_tokens(lines: &[RawLine], subs: &HashMap<String, String>) -> Vec<RawLine> {
+    lines
+        .iter()
+        .map(|l| RawLine {
+            lineno: l.lineno,
+            tokens: l.tokens.iter().map(|t| substitute_param_str(t, subs)).collect(),
+        })
+        .collect()
+}
+
+fn substitute_param_str(tok: &str, subs: &HashMap<String, String>) -> String {
+    if !tok.contains('$') {
+        return tok.to_string();
+    }
+    let bytes = tok.as_bytes();
+    let mut out = String::with_capacity(tok.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                if let Some(rel_end) = tok[i + 2..].find('}') {
+                    let key = tok[i + 2..i + 2 + rel_end].to_ascii_lowercase();
+                    if let Some(val) = subs.get(&key) {
+                        out.push_str(val);
+                        i = i + 2 + rel_end + 1;
+                        continue;
+                    }
+                }
+            } else {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > start {
+                    let key = tok[start..end].to_ascii_lowercase();
+                    if let Some(val) = subs.get(&key) {
+                        out.push_str(val);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = tok[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn parse_tex_alpha_mode(s: &str, lineno: usize) -> Result<TexAlphaMode, String> {
+    let low = s.to_ascii_lowercase();
+    if low == "opaque" || low == "0" || low == "none" {
+        Ok(TexAlphaMode::Opaque)
+    } else if low == "blend" || low == "1" || low == "true" {
+        Ok(TexAlphaMode::Blend)
+    } else if low == "mask" || low == "cutout" {
+        Ok(TexAlphaMode::Mask(0.5))
+    } else if let Some(rest) = low.strip_prefix("mask:") {
+        let cutoff: f32 = rest
+            .parse()
+            .map_err(|_| format!("line {lineno}: bad alpha mask cutoff '{rest}'"))?;
+        Ok(TexAlphaMode::Mask(cutoff.clamp(0.01, 0.99)))
+    } else {
+        Err(format!(
+            "line {lineno}: unknown alpha mode '{s}' (use opaque|blend|mask[:cutoff])"
+        ))
+    }
+}
+
+fn load_svg_tex_material(
+    name: &str,
+    path: &Path,
+    res_override: Option<u32>,
+) -> Result<TexMaterial, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read SVG '{}': {e}", path.display()))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let doc = parse_svg(&text, stem)?;
+    if !doc.is_ok() {
+        return Err(format!(
+            "SVG '{}' validation failed: {}",
+            path.display(),
+            doc.errors.join("; ")
+        ));
+    }
+    let mut opts = SvgRenderOptions::for_doc(&doc);
+    if let Some(r) = res_override {
+        let aspect = (doc.width / doc.height.max(1.0)).clamp(0.0625, 16.0);
+        if aspect >= 1.0 {
+            opts.width = r.max(16);
+            opts.height = ((r as f64 / aspect).round() as u32).max(16);
+        } else {
+            opts.height = r.max(16);
+            opts.width = ((r as f64 * aspect).round() as u32).max(16);
+        }
+    }
+    let png_bytes = render_svg_png(&doc, &opts);
+    let dec = decode_png(&png_bytes)?;
+    Ok(TexMaterial {
+        name: name.to_string(),
+        width: dec.width,
+        height: dec.height,
+        tile_w: 1.0,
+        tile_h: 1.0,
+        basecolor_rgba: dec.rgba,
+        normal_rgb: None,
+        orm_rgb: None,
+        basecolor_png: png_bytes,
+        normal_png: None,
+        orm_png: None,
+        alpha_mode: TexAlphaMode::Blend,
+        double_sided: false,
+        emissive_strength: 0.0,
+        roughness: 0.45,
+        metallic: 0.0,
+        clamp_uv: true,
+    })
+}
+
 fn load_tex_material_for_mdl(
     name: &str,
     path: &Path,
     res_override: Option<u32>,
 ) -> Result<TexMaterial, String> {
-    let is_tex_dsl = path
+    let ext_low = path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("tex"))
-        .unwrap_or(false);
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
 
-    if is_tex_dsl {
+    if ext_low == "svg" {
+        return load_svg_tex_material(name, path, res_override);
+    }
+
+    if ext_low == "tex" {
         let mut spec = load_tex_file(path)?;
         if let Some(r) = res_override {
             spec.width = r;
@@ -4087,6 +4532,12 @@ fn load_tex_material_for_mdl(
             basecolor_png: bc_png,
             normal_png: Some(nm_png),
             orm_png: Some(orm_png),
+            alpha_mode: TexAlphaMode::Opaque,
+            double_sided: false,
+            emissive_strength: 0.0,
+            roughness: 0.85,
+            metallic: 0.0,
+            clamp_uv: false,
         });
     }
 
@@ -4144,5 +4595,11 @@ fn load_tex_material_for_mdl(
         basecolor_png: bc_png,
         normal_png: nm_png,
         orm_png,
+        alpha_mode: TexAlphaMode::Opaque,
+        double_sided: false,
+        emissive_strength: 0.0,
+        roughness: 0.85,
+        metallic: 0.0,
+        clamp_uv: false,
     })
 }

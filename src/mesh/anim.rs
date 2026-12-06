@@ -355,6 +355,7 @@ pub fn evaluate_pose(
         morphs: Vec::new(),
         tag_names: Vec::new(),
         textures: mesh.textures.clone(),
+        has_baked_ao: mesh.has_baked_ao,
     };
     for node in &mesh.nodes {
         eval_node_recursive(node, Mat4::IDENTITY, &tracks, t, &mut out, &mut pivots);

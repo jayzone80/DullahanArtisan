@@ -1,6 +1,7 @@
 pal ../palette.pal
+ao strength=0.72 radius=1.15 samples=32
 # Medieval Dungeon Wall Bay, Stone Floor, Roof/Base Trims & Gothic Pillar
-# Showcases: `.mdl` mapped directly to baked PBR texture sets (`tex`) + named trim-sheet bands (`band`) + `quad` + automatic cylindrical/box UVs + normal maps!
+# Showcases: `.mdl` mapped directly to baked PBR texture sets (`tex`) + named trim-sheet bands (`band`) + `quad` + automatic cylindrical/box UVs + normal maps + baked vertex AO (`COLOR_0`)!
 
 # Reference our procedural 3D-baked PBR texture & trim-sheet recipes (auto-bakes Albedo + Normal + ORM, or point to pre-baked PNG prefix!)
 tex wall ../textures/mossy_stone_wall.tex res=512 tile=2,2
@@ -14,10 +15,10 @@ band dado    trim 0.58..0.82
 band plinth  trim 0.825..1.00
 
 # ============================================================================
-# 1. Stone Floor Slab + Front Plinth Edge Trim
+# 1. Stone Floor Slab (Flat Subdivided Grid for Crisp Baked Floor-Contact AO) + Plinth Trim
 # ============================================================================
-box @floor      wall   0,0.08,0.65    4.20,0.16,2.40  uvs=0.85,0.85
-box @floor_trim plinth 0,0.08,1.90    4.24,0.16,0.14  bev=0.01 wn=1
+ter  @floor      wall   0,0.16,0.65    4.20,2.40  sub=10,6 jit=0 thk=0.16 uvs=0.85,0.85
+box  @floor_trim plinth 0,0.08,1.90    4.24,0.16,0.14  bev=0.01 wn=1
 
 # ============================================================================
 # 2. Dungeon Back Wall + Floor/Ceiling Architectural Trims (Box + Quad Strips)

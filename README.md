@@ -1,8 +1,8 @@
 # Dullahan Artisan (`artisan`)
 
-> **A headless, single-binary (~1.7 MB) game-asset compiler written in zero-dependency Rust — built for LLMs to author low-poly 3D PBR models, eroded landscapes, shared color-palette atlases, procedural SFX/music, and crisp 2D Game UI SVGs directly from plaintext DSLs, with no external tools or MCP servers required.**
+> **A headless, single-binary (~2.3 MB) game-asset compiler written in zero-dependency Rust — built for LLMs to author 3D PBR models, rigs & animations, seamless baked textures, eroded terrains, procedural SFX/music, and 2D Game-UI SVGs directly from plaintext DSLs, with built-in visual & acoustic QA and no MCP servers required.**
 
-Dullahan Artisan replaces fragile GUI and MCP round-trips with a **token-dense, line-oriented plaintext DSL** (`.pal`, `.mdl`, `.ter`, `.sfx`, `.kit`) plus a **zero-dependency Game-UI SVG validator & rasterizer** (`.svg`), compiling directly to validated **`.glb`/`.gltf`** models & QEM-decimated terrain chunks (1 opaque draw call + optional translucent pass & engine collider nodes), **16-bit heightmaps & RGBA biome weightmaps**, **3-map PBR atlases** (`BaseColor`, `ORM`, `Emissive`), **16-bit PCM `.wav`** audio, and **GPU alpha-bled `.png`** UI sprites — complete with built-in software PBR rendering, terrain erosion diagnostics, 5-panel audio spectrograms, and checkerboard/grid/9-slice SVG visual QA previews.
+Dullahan Artisan replaces fragile GUI and MCP round-trips with compact, line-oriented plaintext DSLs (`.pal`, `.mdl`, `.tex`, `.ter`, `.sfx`, `.kit`, `.svg`) that compile straight into validated, engine-ready **`.glb`/`.gltf`**, **PBR texture sets**, **16-bit heightmaps & biome weightmaps**, **16-bit PCM `.wav`**, and **alpha-bled `.png`** UI sprites — complete with software PBR rendering, rig/animation/socket overlays, terrain & texture diagnostics, audio spectrograms, and SVG visual QA previews.
 
 ---
 
@@ -27,14 +27,14 @@ python3 -m http.server 8765 --directory docs/demo
 ## Showcase (100% Compiled from Plaintext DSL)
 
 ### 3D Game Assets (`.mdl` → `.glb` / `.gltf`)
-Every showcase pack below compiles from plaintext `.mdl` + `.pal` into validated glTF 2.0 / GLB with outward-normal verification (the five packs share [`examples/palette.pal`](examples/palette.pal), while the Cyberpunk Street Diorama uses its own HDR-emissive [`examples/cyberpunk_palette.pal`](examples/cyberpunk_palette.pal)):
+Every showcase pack below compiles from plaintext `.mdl` + `.pal` into validated glTF 2.0 / GLB with outward-normal verification (five packs share [`examples/palette.pal`](examples/palette.pal), while the Cyberpunk Street Diorama uses its own HDR-emissive [`examples/cyberpunk_palette.pal`](examples/cyberpunk_palette.pal)):
 
 | Off-Road 4×4 Vehicle (2 draws, translucent interior) | Red Fox on Carved Stones (1 draw, SDF metaballs + BSP CSG) |
 | :---: | :---: |
 | ![Off-Road 4x4](docs/showcase/offroad_4x4.png) | ![Red Fox on Carved Stones](docs/showcase/fox_on_stones.png) |
 | [`offroad_4x4.mdl`](examples/models/offroad_4x4.mdl) | [`fox_on_stones.mdl`](examples/models/fox_on_stones.mdl) |
 
-| Machinist's Workbench & Tools (`wn=1` bevels, CSG, 2 child nodes) | Cyberpunk Street Diorama (HDR neon, `pri` holes, `skin`, `sweep`, `subdiv`, `hull`, `crep`) |
+| Machinist's Workbench & Tools (`wn=1` bevels, CSG, 2 child nodes) | Cyberpunk Street Diorama (HDR neon, SVG decals, baked AO, `skin`, `sweep`, `subdiv`, `hull`) |
 | :---: | :---: |
 | ![Machinist Workbench and Tools](docs/showcase/workbench_tools.png) | ![Cyberpunk Street Diorama](docs/showcase/cyberpunk_street.png) |
 | [`workbench_tools.mdl`](examples/models/workbench_tools.mdl) | [`cyberpunk_street.mdl`](examples/models/cyberpunk_street.mdl) + [`cyberpunk_palette.pal`](examples/cyberpunk_palette.pal) |
@@ -45,7 +45,7 @@ Every showcase pack below compiles from plaintext `.mdl` + `.pal` into validated
 | [`modular_dungeon_kit.mdl`](examples/models/modular_dungeon_kit.mdl) | [`props_shotgun_medkit.mdl`](examples/models/props_shotgun_medkit.mdl) |
 
 ### Skeletal Rigging, IK, Keyframe Animation & Blend Shapes (`.mdl` → animated `.glb`)
-Author full humanoid or mechanical rigs (`skel` + `m=x` auto-mirrored bones using Godot/Mixamo/UE5/Rigify naming), automatic capsule-distance + connectivity-smoothed skinning mixed with rigid `bone=` armor plates, compile-time **2-bone analytical & FABRIK N-bone IK**, **glTF 2.0 morph targets / blend shapes** (`morph` + `mesh.extras.targetNames`), and **animation frame events** (`ev` → `animation.extras.events`) — with built-in `--bones` X-ray overlays, 4-view `--paths` motion arcs, `--morph` previews, and compact `--anim-sheet` filmstrips:
+Author full humanoid or mechanical rigs with automatic smooth + rigid skinning, compile-time 2-bone analytical & FABRIK IK, glTF 2.0 morph targets, and animation frame events — verified with X-ray rig overlays, 4-view motion arcs, and filmstrips:
 
 | Clockwork Automaton (16 Bones, `wn=1` Armor, 3 Morphs) | 4-View X-Ray Skeleton Overlay (`--bones`) |
 | :---: | :---: |
@@ -57,8 +57,31 @@ Author full humanoid or mechanical rigs (`skel` + `m=x` auto-mirrored bones usin
 | ![Clockwork Automaton Walk Cycle](docs/showcase/clockwork_automaton_walk.png) | ![Clockwork Automaton Wave and Morphs](docs/showcase/clockwork_automaton_wave.png) |
 | `anim walk` (2-bone IK legs & arms + `ev sfx:footstep_*`) | `anim wave` (IK arm wave + `mw` blend shapes + `ev`) |
 
+### Seamless 1K PBR Textures & Architectural Trim Sheets (`.tex` + `.svg` → Albedo + Normal + Height16 + ORM)
+Sculpt toroidally wrapped 3D reliefs and procedural masonry, bake 2×2 SSAA PBR texture maps, and layer procedural weathering + carved `.svg` overlays directly into normal, height, and HBAO maps:
+
+| 1K Mossy Stone Wall (`wrap=xy`, `seam=0.000`, 3D PBR Sphere) | 1K Matching Stone Trim Sheet (`wrap=x`, Carved SVG Frieze, 3D Pillar) |
+| :---: | :---: |
+| ![Mossy Stone Wall PBR QA](docs/showcase/mossy_stone_wall_qa.png) | ![Medieval Stone Trim Sheet PBR QA](docs/showcase/medieval_stone_trim_qa.png) |
+| [`mossy_stone_wall.tex`](examples/textures/mossy_stone_wall.tex) + [cracks](examples/textures/wall_cracks_chips.svg) / [moss](examples/textures/wall_moss_tufts.svg) | [`medieval_stone_trim.tex`](examples/textures/medieval_stone_trim.tex) + [carved frieze](examples/textures/trim_carvings.svg) |
+
+Bind `.tex` recipes or baked PNG sets directly inside `.mdl` (`tex`, `band`, `quad`) for normal-mapped architectural kits with baked per-vertex AO (`COLOR_0`):
+
+| Dungeon Wall Bay, Floor, Trims & Gothic Pillar (1,540 tris, 3 draws — mapped onto `wall` + `trim` above + baked vertex AO!) |
+| :---: |
+| ![Dungeon Wall Bay and Gothic Pillar](docs/showcase/dungeon_bay_trim.png) |
+| [`dungeon_bay_trim.mdl`](examples/models/dungeon_bay_trim.mdl) (`tex` + `band` + `quad` + normal-mapped `cyl`/`box`/`ter` + baked `COLOR_0` AO + torch prop) |
+
+### Eroded Landscapes & Terrain (`.ter` → 16-bit Heightmap + Weightmap + Low-Poly `.glb`)
+Macro layout stamps or external sketch PNGs, multi-octave/warped noise, 65k-droplet hydraulic & thermal erosion, 4-channel biome weightmaps, 16-bit lossless heightmaps, and QEM curvature-preserving low-poly `.glb` chunks:
+
+| Low-Poly QEM-Decimated Diorama (`.glb`, 2 draws w/ water) | 2×2 Terrain Diagnostics (Hillshade, Heatmap, Flow, Splats) |
+| :---: | :---: |
+| ![Highland Cove 3D Terrain](docs/showcase/highland_cove_3d.png) | ![Highland Cove Diagnostics](docs/showcase/highland_cove_diag.png) |
+| [`highland_cove.ter`](examples/terrain/highland_cove.ter) | [`highland_cove.ter`](examples/terrain/highland_cove.ter) |
+
 ### Procedural Audio, Seamless Loops & Music (`.sfx` / `.kit` → `.wav`)
-Pure-DSP synthesis (PolyBLEP oscillators, stereo supersaws, FM, modal partials, Karplus-Strong plucks, 4 noise colors, Cytomic TPT SVF filters, Freeverb, tempo-synced ping-pong delay, 2-cycle pre-warm seamless looping, `--var N` variations) with visual spectrogram & loop-seam verification:
+Pure-DSP synthesis, stereo FX chains, step grids & musical sequences, 2-cycle pre-warmed seamless loops, and `--var N` foley variations with spectrogram & loop-seam verification:
 
 | Living Stereo Woodland Ambience (8s seamless loop, `seam=0.010`) | 4-Bar Multi-Track Musical Loop (116 BPM, `seam=0.005`) |
 | :---: | :---: |
@@ -82,47 +105,59 @@ https://github.com/user-attachments/assets/7e0c8df5-8e6c-4028-8692-994167e55e3a
 Also included: [`footstep_gravel.sfx`](examples/audio/footstep_gravel.sfx) (`--var 4` foley variations) and [`boss_impact_sfx.sfx`](examples/audio/boss_impact_sfx.sfx) (layered modal/sub impact) using shared voice library [`kit.kit`](examples/audio/kit.kit).
 
 ### 2D Game UI & Vector Icons (`.svg` → `.png` + Visual QA)
-Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer (shapes, full `<path>` including arcs/Beziers, transforms, linear/radial gradients, `<clipPath>`, `<use>`, `<feGaussianBlur>`/`<feDropShadow>`, GPU transparent alpha-bleed, and `--preview` checkerboard/grid/`--9slice` QA HUD — keeping UI fonts in-engine for clean localization):
+Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU transparent alpha-bleed and checkerboard/grid/`--9slice` QA previews:
 
 | Dark-Fantasy HUD & Dullahan Portrait (Transparent PNG) | Built-in Visual QA Preview (`--preview --grid`) |
 | :---: | :---: |
 | ![Dullahan HUD](docs/showcase/dullahan_hud.png) | ![Dullahan HUD QA Preview](docs/showcase/dullahan_hud_preview.png) |
 | [`dullahan_hud.svg`](examples/ui/dullahan_hud.svg) | [`dullahan_hud.svg`](examples/ui/dullahan_hud.svg) |
 
-### Eroded Landscapes & Terrain (`.ter` → 16-bit Heightmap + Weightmap + Low-Poly `.glb`)
-Macro layout stamps (`island`, `ridge`, `peak`, `plateau`, `valley`, `crater`, or external sketch PNG `base`), multi-octave/warped noise, 65k-droplet particle hydraulic & thermal erosion, 4-channel biome weightmaps, 16-bit lossless PNG heightmaps, and QEM curvature-preserving low-poly `.glb` export (also supports `--from-heightmap` + `--weightmap` directly):
-
-| Low-Poly QEM-Decimated Diorama (`.glb`, 2 draws w/ water) | 2×2 Terrain Diagnostics (Hillshade, Heatmap, Flow, Splats) |
-| :---: | :---: |
-| ![Highland Cove 3D Terrain](docs/showcase/highland_cove_3d.png) | ![Highland Cove Diagnostics](docs/showcase/highland_cove_diag.png) |
-| [`highland_cove.ter`](examples/terrain/highland_cove.ter) | [`highland_cove.ter`](examples/terrain/highland_cove.ter) |
-
-### Seamless 1K PBR Textures & Architectural Trim Sheets (`.tex` + `.svg` → Albedo + Normal + Height16 + ORM)
-Sculpt seamlessly tileable 3D reliefs (`mesh` + beveled `wn=1` `stones`, auto-wrapped toroidally across `wrap=xy` or `wrap=x` for trim sheets), orthographically bake **2×2 SSAA Albedo, Tangent-Space Normal (OpenGL `+Y` or DirectX `-Y`), 16-bit Displacement, and Horizon-Based AO + ORM**, and layer geometry-masked procedural weathering (`grain`, `edge` chipping, `cavity` grime, `moss`) plus **seamlessly wrapped `.svg` vector cracks, moss tufts, and carved bas-relief friezes** that sculpt directly into the normal map, heightmap, and AO:
-
-| 1K Mossy Stone Wall (`wrap=xy`, `seam=0.000`, 3D PBR Sphere) | 1K Matching Stone Trim Sheet (`wrap=x`, Carved SVG Frieze, 3D Pillar) |
-| :---: | :---: |
-| ![Mossy Stone Wall PBR QA](docs/showcase/mossy_stone_wall_qa.png) | ![Medieval Stone Trim Sheet PBR QA](docs/showcase/medieval_stone_trim_qa.png) |
-| [`mossy_stone_wall.tex`](examples/textures/mossy_stone_wall.tex) + [cracks](examples/textures/wall_cracks_chips.svg) / [moss](examples/textures/wall_moss_tufts.svg) | [`medieval_stone_trim.tex`](examples/textures/medieval_stone_trim.tex) + [carved frieze](examples/textures/trim_carvings.svg) |
-
-Bind baked `.tex` recipes or pre-baked PNG sets directly inside `.mdl` (`tex`, named `band` strips, `quad`, and automatic box/cylindrical UV unwrapping) to compile normal-mapped architectural kits with native glTF 2.0 `normalTexture` + `TANGENT` attributes:
-
-| Dungeon Wall Bay, Floor, Trims & Gothic Pillar (1,366 tris, 3 draws — `.mdl` mapped onto `wall` + `trim` above!) |
-| :---: |
-| ![Dungeon Wall Bay and Gothic Pillar](docs/showcase/dungeon_bay_trim.png) |
-| [`dungeon_bay_trim.mdl`](examples/models/dungeon_bay_trim.mdl) (`tex` + `band` + `quad` + normal-mapped `cyl`/`box` + palette torch prop) |
-
 ---
 
-## Why Dullahan Artisan?
+## Features by Category
 
-- **Headless & Instant**: Single **~1.7 MB** static binary compiled from zero-dependency Rust (`std` only) — builds and runs natively on **Linux, macOS, and Windows** with millisecond startup.
-- **Built for LLMs (No MCP Required)**: Compact line-oriented syntax with short opcodes, `$var` math expressions, semantic material/voice names, `@id` part tags (`--focus <id>` zoom inspection), spline curves (`curve=catmull|chaikin|bezier` with `!` corner pins), 2D holes & multi-segment bevels on `pri`, arbitrary profile `sweep` & multi-station `skin` lofts, Catmull-Clark `subdiv=` with `crease=mat|<deg>`, 3D convex `hull`, universal `shear=`/`taper=`/`bend=`/`twist=` deformers, shared 3D/audio kits (`use ../kit.mdl` / `use ../kit.kit`), CLI colorway overrides (`--ov old:new`), and `def`/`use`/`m=`/`rep=`/`rad=`/`crep=` composition — easy to read, diff, and patch directly via standard shell & file tools.
-- **Game-Engine Friendly**: Every opaque 3D model batches matte, metallic, and HDR emissive surfaces (`#hex*strength` → `KHR_materials_emissive_strength`) into **1 single PBR draw call** using standard glTF 2.0 / Godot 4 / UE5 / Unity `BaseColor` + `ORM` + `Emissive` atlases (embed by default or share externally via `--ext-pal`), supports **Face-Weighted Normals (`wn=1`)** for razor-sharp 1-segment bevel specular highlights with zero normal maps, **post-CSG coplanar face simplification**, **native glTF 2.0 skeletal skinning (`skel`), 2-bone & FABRIK IK, keyframe animations with `extras.events`, and named blend shapes / morph targets (`morph`)**, nested **animated child nodes** (`node <name> x,y,z ... end` with local pivots), mesh-less **attachment sockets** (`socket <name> x,y,z [r=...] [bone=...] [m=x]` with `--sockets` crosshair QA), separate **collider nodes** (`col <name> ... end` for Godot `-colonly`/`-convcolonly` and Unreal `UBX_`/`UCX_`), double-sided foliage (`tri ds=1`, curved `rib`), and transparent edge alpha-bleed on SVG UI exports.
-- **Closed-Loop QA Built In**:
-  - **3D & Animation**: Multi-threaded 2×2 SSAA PBR software renderer with backface culling, PCF shadows, 2×2 turnarounds with grid/axis HUD, `--focus <id>` close-ups, `--bones` 4-view X-ray rig overlays, `--paths` 4-view motion-arc plots, `--anim-sheet` thumbnail strips with event badges, `--morph` expression previews, and strict GLB/glTF validator (checking outward normals, skin weights, morph targets, and animation channels).
-  - **Audio**: Quantitative CLI telemetry (`peak`, `RMS`, `DC`, `clip`, `seam Δ`, 6-band balance) + 5-panel Magma spectrogram & ±25 ms loop-seam zoom PNG.
-  - **2D UI / SVG**: Strict XML/path/ref/viewBox-overflow validator + 4-subscanline AA PNG rasterizer with checkerboard/grid/`--9slice` QA previews.
+### Core Philosophy
+- **Zero-Dependency Single Binary**: ~**2.3 MB** native static executable (`std`-only Rust) for **Linux, macOS, and Windows** with millisecond startup.
+- **LLM-Native Plaintext DSLs (No MCP Required)**: Compact line-oriented syntax with `$var` math expressions, semantic material/voice names, `@id` part tagging, and `artisan spec` built straight into the binary.
+- **Engine-Ready Standards**: Exports validated glTF 2.0 / GLB, PNG, and 16-bit PCM WAV ready for **Godot 4, Unreal Engine 5, Unity, Three.js, and Blender**.
+
+### 3D Modeling, Sculpting & Composition (`.mdl`)
+- **Primitives & Curves**: `box`, `cyl`, `cap`, `wdg`, `pyr`, `ico` (with watertight jitter & multi-swatch variation), `tor`, `lat`, `tub`, `lof`, `ter`, `tri`/`quad`, and curved double-sided `rib` foliage — with Catmull-Rom, Chaikin, and Cubic Bézier spline interpolation (`curve=`) and `!` sharp-corner pins.
+- **Advanced Surfaces**: 2D prisms (`pri`) with interior or open-edge `hole` cutouts & multi-segment bevels (`bseg=1..4`), arbitrary cross-section `sweep` along 3D Bishop-frame paths, multi-station `skin ... end` lofts with per-strip material `band`s & half-body symmetry, watertight beveled 3D convex `hull`s, and native Catmull-Clark `subdiv=1..3` preserving sharp material/angle `crease`s.
+- **Booleans & Organic Sculpting**: Exact BSP `csg` booleans (`add`/`sub`/`int`) with automatic post-CSG coplanar face merging, and Surface-Nets `sdf`/`meta` metaballs with smooth blending (`k=`) and geometry-preserving `paint` volumes.
+- **Deformers & Modularity**: Universal `shear=`, `taper=`, `bend=`, and `twist=`; parameterized `def`/`use` macros (`def arch w=2 h=3 mat=stone`), shared `.mdl` kits (`inc`/`use`), mirroring (`m=x|y|z|xz`), linear/radial/arc-length curve instancing (`rep=`, `rad=`, `crep=`), and CLI colorway swaps (`--ov old:new`).
+- **SVG-to-3D Decals**: Mount `.svg` vector graphics directly onto flat or bent 3D quads (`decal` / `svg`) or as named `tex` materials, with optional transparency (`blend`/`mask`) and HDR emissive strength.
+
+### Materials, Baking & Engine Integration (`.pal` → `.glb`/`.gltf`)
+- **Single-Draw-Call PBR Atlases**: Batch matte, metallic, and HDR emissive surfaces (`#hex*strength` → `KHR_materials_emissive_strength`) into 1 opaque draw call (`BaseColor`, `ORM`, `Emissive`) plus an optional translucent `BLEND` pass; embed inside `.glb` or share via `--ext-pal`.
+- **Normals, AO & Auto-LODs**: Face-Weighted Normals (`wn=1`) for crisp 1-segment bevel highlights, BVH-accelerated **baked per-vertex AO** (`--bake-ao` / `ao` → glTF `COLOR_0`), and seam-/crease-preserving **QEM Auto-LOD export** (`--lod 0.5,0.25` / `--tris N`).
+- **Scene Hierarchy & Physics**: Nestable `node` child pivots, mesh-less attachment `socket`s (root, inside `grp`/`use`, `node`, or `bone`, with automatic transform inheritance & `_L`↔`_R` mirroring), and separate `col` collider nodes (`-colonly`/`-convcolonly`, `UBX_`/`UCX_`).
+
+### Rigging, IK, Animation & Blend Shapes
+- **Skeletal Rigging**: `skel`/`bone` hierarchies with automatic `_L`↔`_R` mirroring, smooth capsule-distance + connectivity-smoothed auto-skinning, and optional per-part rigid `bone=` binding.
+- **Animation & IK**: Keyframe `anim` actions with easing (`step`/`lin`/`ease`/`cubic`), compile-time **2-bone analytical & FABRIK N-bone IK** baked to native glTF FK tracks, and frame events (`ev` → `animation.extras.events`).
+- **Morph Targets**: Named `morph` blend shapes (`scale`, `move`, `pull`, `rot`, `inflate` with `@part` targeting & spherical falloff) exported as glTF `targets` + `mesh.extras.targetNames` and animatable via `mw`.
+
+### Seamless PBR Textures & Trim Sheets (`.tex`)
+- **Toroidal 3D-to-2D Relief Baking**: Author 3D sculpted reliefs and procedural beveled masonry (`stones`) with mathematically seamless `wrap=xy` or horizontal trim-sheet `wrap=x` tiling.
+- **4-Map Export & Carving**: 2×2 SSAA Albedo, OpenGL/DirectX Tangent-Space Normal (`--gl`/`--dx`), 16-bit Heightmap, and Horizon-Based AO + ORM, layered with `grain`, `edge` wear, `cavity` grime, `moss`/`snow`, and seamless tiled `.svg` overlays that carve directly into height, normal, and AO.
+
+### Eroded Terrains & Heightmaps (`.ter`)
+- **Procedural Geology**: Macro stamps (`island`, `ridge`, `peak`, `plateau`, `valley`, `crater`) or external sketch PNG `base`, multi-octave/warped noise, 65k-droplet hydraulic & thermal erosion, and 4-channel height/slope/flow biome splatting.
+- **Engine Maps & Meshes**: Lossless 16-bit `_height16.png`, RGBA `_splat.png`, RGB `_normal.png`, and QEM curvature-preserving low-poly `.glb` chunks (with optional skirt, water sheet, collider node, or `--from-heightmap` conversion).
+
+### Procedural Audio, Loops & Music (`.sfx` / `.kit`)
+- **Pure-DSP Synthesis & FX**: PolyBLEP oscillators, stereo supersaws, FM, modal partials, Karplus-Strong plucks, 4 noise colors, piecewise pitch/cutoff envelopes, Cytomic TPT SVF filters, drive, bitcrush, chorus, Freeverb, tempo-synced ping-pong delay, and compression.
+- **Sequencing & Seamless Loops**: Reusable `.kit` voice banks, step grids (`pat`), musical notes/chords (`seq`), seeded scatter (`sct`), automatic 2-cycle pre-warm seamless looping (`loop=1`), and deterministic `--var N` variations.
+
+### 2D Game UI & Vector Icons (`.svg`)
+- **Validated Rasterizer**: Supports shapes, full `<path>` (arcs/Béziers), transforms, linear/radial gradients, `<clipPath>`, `<use>`, and blur/drop-shadow filters — with 4-subscanline AA and GPU transparent edge alpha-bleed (`--bleed 1`).
+
+### Built-in Visual & Acoustic QA
+- **3D & Animation**: Multi-threaded 2×2 SSAA PBR software renderer with backface culling, PCF shadows, `--turn` 4-view HUD turnarounds, `--focus <id>`, `--bones`, `--sockets`, `--colliders`, `--paths`, `--anim-sheet`, `--morph`, and strict GLB/glTF validation.
+- **Textures, Terrain, Audio & SVG**: 2×2 tiled PBR & 3D sphere/pillar QA sheets, 2×2 terrain erosion diagnostics, 5-panel audio spectrograms + loop-seam telemetry, and SVG checkerboard/grid/`--9slice` previews.
+
+---
 
 ### A Taste of the DSL
 
@@ -132,15 +167,18 @@ grid 8x8@16 bg=#d4dde8
 wood_oak    #744d30   .84  0     -
 steel_mid   #8b949e   .32  .95   -
 glass_tint  #76bcd870 .08  .06   -
-beacon_gold #fff4b8   .20  0     #ffcc44
+beacon_gold #fff4b8   .20  0     #ffcc44*3.5
 ```
 
 ```text
-# 3D model (.mdl) — variables, chamfered bevels, smooth normals, bend/twist, templates & mirrors
+# 3D model (.mdl) — parameterized macros, bevels, deformers, sockets & baked AO
 pal ../palette.pal
-$h=2.4
-cyl @pillar  stone_light 0,.38,0  .26,.24,$h-.76 seg=8 a=b bev=.015
-box @arch    stone_light 0,$h,0   2.2,.26,.38    bev=.025 bend=-110:x:y
+ao strength=0.65
+def portal w=2.2 h=2.4 mat=stone_light
+  cyl $mat -$w/2,0,0 .24,$h seg=8 a=b bev=.015 m=x
+  box $mat 0,$h,0    $w,.26,.38 bev=.025 bend=-110:x:y
+end
+use @entry portal 0,0,0 w=2.6 h=2.8
 ```
 
 ```text
@@ -171,12 +209,12 @@ cargo build --release
 # Build 3 PBR atlases (_basecolor, _orm, _emissive) + labeled swatch preview sheet
 artisan pal examples/palette.pal -o out/palette --sheet out/palette_sheet.png
 
-# Compile .mdl -> validated .glb (or .gltf) + PBR hero, turnaround & focused zoom renders
+# Compile .mdl -> validated .glb (with optional baked vertex AO, QEM Auto-LODs, colorways & QA renders)
 artisan mesh examples/models/offroad_4x4.mdl -o out/offroad_4x4.glb --render out/offroad_4x4.png --turn out/offroad_4x4_turn.png --yaw 35 --pitch 20
-artisan mesh examples/models/fox_on_stones.mdl -o out/fox_on_stones.glb --render out/fox_on_stones.png --turn out/fox_on_stones_turn.png --yaw 32 --pitch 18
-artisan mesh examples/models/workbench_tools.mdl -o out/workbench_tools.glb --ov red_paint:slate_blue --render out/workbench_blue.png --yaw 24 --pitch 24
-artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --render out/cyberpunk_street.png --sockets --yaw 34 --pitch 20 --bg 141929
-artisan mesh examples/models/modular_dungeon_kit.mdl -o out/modular_dungeon_kit.glb --render out/dungeon.png --turn out/dungeon_turn.png --yaw 28 --pitch 26
+artisan mesh examples/models/fox_on_stones.mdl -o out/fox_on_stones.glb --render out/fox_on_stones.png --yaw 32 --pitch 18
+artisan mesh examples/models/workbench_tools.mdl -o out/workbench_tools.glb --ov red_paint:slate_blue --render out/workbench_blue.png
+artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --lod 0.5,0.25 --render out/cyberpunk_street.png --sockets --yaw 32 --pitch 24 --bg 141826
+artisan mesh examples/models/dungeon_bay_trim.mdl -o out/dungeon_bay_trim.glb --bake-ao --render out/dungeon_bay_trim.png --size 880x640 --yaw -22 --pitch 22 --bg 1a1f2b
 artisan mesh examples/models/props_shotgun_medkit.mdl --focus medkit --render out/medkit_zoom.png
 
 # Compile rigged & animated .mdl (skeleton + IK + blend shapes) -> .glb + X-ray rig, motion paths & filmstrip QA
@@ -195,9 +233,6 @@ artisan svg examples/ui/dullahan_hud.svg -o out/dullahan_hud.png --preview out/d
 # Generate eroded 16-bit heightmap, RGBA biome weightmap, 2x2 diagnostics & QEM-decimated low-poly .glb
 artisan terrain examples/terrain/highland_cove.ter -o out/highland_cove --preview out/highland_diag.png --mesh out/highland_cove.glb --render out/highland_3d.png --grid 72 --tris 3400
 
-# Or convert an external heightmap + weightmap PNG directly into a low-poly .glb mesh
-artisan terrain --from-heightmap out/highland_cove_height16.png --weightmap out/highland_cove_splat.png -p examples/palette.pal --world 120,24,120 --tris 2400 --mesh out/from_hm.glb
-
 # Bake 1K seamless PBR tileable textures & horizontal architectural trim sheets (Albedo + Normal + Height16 + ORM + 2x2 QA)
 artisan tex examples/textures/mossy_stone_wall.tex -o out/mossy_stone_wall --preview out/wall_qa.png --grid
 artisan tex examples/textures/medieval_stone_trim.tex -o out/medieval_stone_trim --preview out/trim_qa.png --grid --dx
@@ -208,6 +243,6 @@ artisan spec
 
 ## Agent Skill
 
-Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
+Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling, rigging & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
 
 Install `artisan` on your `PATH` and copy or symlink `skill/dullahan-artisan` into your coding agent's skills directory.

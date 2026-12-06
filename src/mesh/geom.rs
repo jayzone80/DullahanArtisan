@@ -6,6 +6,19 @@ use crate::mesh::morph::{apply_morph_targets, MorphTarget};
 use crate::mesh::palette::ResolvedMat;
 use crate::mesh::skel::Bone;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TexAlphaMode {
+    Opaque,
+    Blend,
+    Mask(f32),
+}
+
+impl Default for TexAlphaMode {
+    fn default() -> Self {
+        Self::Opaque
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TexMaterial {
     pub name: String,
@@ -19,6 +32,12 @@ pub struct TexMaterial {
     pub basecolor_png: Vec<u8>,
     pub normal_png: Option<Vec<u8>>,
     pub orm_png: Option<Vec<u8>>,
+    pub alpha_mode: TexAlphaMode,
+    pub double_sided: bool,
+    pub emissive_strength: f32,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub clamp_uv: bool,
 }
 
 impl TexMaterial {
@@ -26,6 +45,15 @@ impl TexMaterial {
     fn bilinear_coords(&self, u: f32, v: f32) -> (usize, usize, usize, usize, f32, f32) {
         let w = self.width.max(1) as usize;
         let h = self.height.max(1) as usize;
+        if self.clamp_uv {
+            let fx = (u.clamp(0.0, 1.0) * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+            let fy = (v.clamp(0.0, 1.0) * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            let x0 = fx.floor() as usize;
+            let y0 = fy.floor() as usize;
+            let x1 = (x0 + 1).min(w - 1);
+            let y1 = (y0 + 1).min(h - 1);
+            return (x0, x1, y0, y1, fx - x0 as f32, fy - y0 as f32);
+        }
         let fx = u.rem_euclid(1.0) * w as f32 - 0.5;
         let fy = v.rem_euclid(1.0) * h as f32 - 0.5;
         let x0i = fx.floor() as isize;
@@ -136,6 +164,8 @@ pub struct Triangle {
     pub rigid_bone: Option<u16>,
     /// Optional `@part` tag index into `Mesh.tag_names` (used by `morph` blend-shape targeting).
     pub part_tag: Option<u16>,
+    /// Per-vertex ambient occlusion factor `[ao_a, ao_b, ao_c]` in `[0..1]` (default `[1, 1, 1]`).
+    pub ao: [f32; 3],
 }
 
 impl Triangle {
@@ -200,6 +230,67 @@ impl Socket {
             rot.transform_normal(Vec3::Z).normalized(),
         ]
     }
+
+    /// Return a unit right-handed orientation quaternion `[x, y, z, w]` matching either the
+    /// composed `world_axes` (e.g. from enclosing `grp`/`use` transforms) or `rotation_deg`.
+    pub fn world_quat(&self) -> [f32; 4] {
+        if let Some([ax, ay, az]) = self.world_axes {
+            // Orthonormalize into a right-handed basis (det = +1) for valid glTF rotation
+            let mut x = if ax.len_sq() > 1e-8 { ax.normalized() } else { Vec3::X };
+            let mut y = ay - x * ay.dot(x);
+            if y.len_sq() <= 1e-8 {
+                let ref_v = if x.y.abs() < 0.9 { Vec3::Y } else { Vec3::Z };
+                y = ref_v.cross(x);
+            }
+            y = y.normalized();
+            let mut z = x.cross(y).normalized();
+            // If source basis was reflected (left-handed), mirror X so Z stays aligned with az
+            if z.dot(az) < 0.0 {
+                x = -x;
+                z = x.cross(y).normalized();
+            }
+            return quat_from_basis(x, y, z);
+        }
+        quat_from_euler_xyz(self.rotation_deg)
+    }
+}
+
+fn quat_from_euler_xyz(rot: Vec3) -> [f32; 4] {
+    let (sx, cx) = (rot.x.to_radians() * 0.5).sin_cos();
+    let (sy, cy) = (rot.y.to_radians() * 0.5).sin_cos();
+    let (sz, cz) = (rot.z.to_radians() * 0.5).sin_cos();
+    let mul = |a: [f32; 4], b: [f32; 4]| -> [f32; 4] {
+        [
+            a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+            a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+            a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+        ]
+    };
+    mul(mul([0.0, 0.0, sz, cz], [0.0, sy, 0.0, cy]), [sx, 0.0, 0.0, cx])
+}
+
+fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> [f32; 4] {
+    // Columns are x, y, z -> m[row][col]
+    let (m00, m01, m02) = (x.x, y.x, z.x);
+    let (m10, m11, m12) = (x.y, y.y, z.y);
+    let (m20, m21, m22) = (x.z, y.z, z.z);
+    let tr = m00 + m11 + m22;
+    let q = if tr > 0.0 {
+        let s = (tr + 1.0).sqrt() * 2.0;
+        [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s]
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).max(1e-12).sqrt() * 2.0;
+        [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).max(1e-12).sqrt() * 2.0;
+        [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
+    } else {
+        let s = (1.0 + m22 - m00 - m11).max(1e-12).sqrt() * 2.0;
+        [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
+    };
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-12);
+    [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
 }
 
 #[derive(Debug, Clone)]
@@ -234,6 +325,8 @@ pub struct Mesh {
     pub tag_names: Vec<String>,
     /// Optional baked/external PBR texture materials (`tex <name> <path>`) indexed by `Triangle.tex_id`.
     pub textures: Vec<TexMaterial>,
+    /// True when per-vertex ambient occlusion (`Triangle.ao`) has been baked and should export as glTF `COLOR_0`.
+    pub has_baked_ao: bool,
 }
 
 impl Mesh {
@@ -272,6 +365,7 @@ impl Mesh {
             tex_id: None,
             rigid_bone: None,
             part_tag: None,
+            ao: [1.0; 3],
         });
     }
 
@@ -307,6 +401,7 @@ impl Mesh {
             tex_id,
             rigid_bone: None,
             part_tag: None,
+            ao: [1.0; 3],
         });
     }
 
@@ -406,6 +501,7 @@ impl Mesh {
             morphs: Vec::new(),
             tag_names: Vec::new(),
             textures: self.textures.clone(),
+            has_baked_ao: self.has_baked_ao,
         };
         fn append_node(node: &ChildNodeMesh, parent: Mat4, out: &mut Mesh) {
             let mat = parent.mul(Mat4::from_trs(node.translation, node.rotation_deg, node.scale));
@@ -699,6 +795,7 @@ impl Mesh {
                                     tex_id: t.tex_id,
                                     rigid_bone: t.rigid_bone,
                                     part_tag: t.part_tag,
+                                    ao: [1.0; 3],
                                 });
                             }
                         }
@@ -937,6 +1034,7 @@ impl Mesh {
                     .part_tag
                     .and_then(|id| inner_tag_remap.get(id as usize).copied())
                     .or(outer_tag_id),
+                ao: if flip { [t.ao[0], t.ao[2], t.ao[1]] } else { t.ao },
             });
         }
 

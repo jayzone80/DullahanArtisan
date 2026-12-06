@@ -2,7 +2,7 @@ use crate::common::font::Canvas;
 use crate::common::math::{linear_to_srgb, srgb_to_linear, Aabb, Vec2, Vec3};
 use crate::common::png::encode_rgba;
 use crate::mesh::anim::{compute_action_bounds, evaluate_pose, AnimAction};
-use crate::mesh::geom::{Mesh, Triangle};
+use crate::mesh::geom::{Mesh, TexAlphaMode, Triangle};
 use crate::mesh::palette::Palette;
 
 #[derive(Debug, Clone)]
@@ -350,11 +350,13 @@ fn edge_fn(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn shade_pbr(
     world_pos: Vec3,
     normal: Vec3,
     cam_pos: Vec3,
     uv: Vec2,
+    v_ao: f32,
     tri: &Triangle,
     mesh_textures: &[crate::mesh::geom::TexMaterial],
     palette: &Palette,
@@ -366,7 +368,21 @@ fn shade_pbr(
     let (albedo, alpha, ao, rough, metal, emissive, n) = if let Some(tid) = tri.tex_id {
         if let Some(tm) = mesh_textures.get(tid as usize) {
             let bc = tm.sample_basecolor_bilinear(uv.x, uv.y);
-            let orm = tm.sample_orm_bilinear(uv.x, uv.y);
+            let alpha_out = match tm.alpha_mode {
+                TexAlphaMode::Opaque => 1.0,
+                TexAlphaMode::Blend => bc[3],
+                TexAlphaMode::Mask(cutoff) => {
+                    if bc[3] < cutoff {
+                        return ([0.0, 0.0, 0.0], 0.0);
+                    }
+                    1.0
+                }
+            };
+            let orm = if tm.orm_rgb.is_some() {
+                tm.sample_orm_bilinear(uv.x, uv.y)
+            } else {
+                [1.0, tm.roughness, tm.metallic]
+            };
             let alb = Vec3::new(
                 srgb_to_linear(bc[0]),
                 srgb_to_linear(bc[1]),
@@ -379,7 +395,12 @@ fn shade_pbr(
             } else {
                 base_n
             };
-            (alb, bc[3], orm[0], orm[1].clamp(0.06, 1.0), orm[2].clamp(0.0, 1.0), Vec3::ZERO, final_n)
+            let em = if tm.emissive_strength > 1e-4 {
+                alb * tm.emissive_strength.min(2.2)
+            } else {
+                Vec3::ZERO
+            };
+            (alb, alpha_out, orm[0], orm[1].clamp(0.06, 1.0), orm[2].clamp(0.0, 1.0), em, final_n)
         } else {
             (Vec3::splat(0.5), 1.0, 1.0, 0.85, 0.0, Vec3::ZERO, base_n)
         }
@@ -402,22 +423,25 @@ fn shade_pbr(
         )
     };
 
+    let v_ao = v_ao.clamp(0.05, 1.0);
+    let eff_ao = ao * v_ao;
     let v = (cam_pos - world_pos).normalized();
 
-    // Bright sunlit studio hemisphere ambient modulated by AO
+    // Bright sunlit studio hemisphere ambient modulated by combined material + baked vertex AO
     let sky = Vec3::new(0.46, 0.51, 0.60);
     let ground = Vec3::new(0.22, 0.21, 0.20);
-    let hemi = ground.lerp(sky, n.y * 0.5 + 0.5) * ao;
+    let hemi = ground.lerp(sky, n.y * 0.5 + 0.5) * eff_ao;
 
-    // Warm sunlit key + cool sky fill
+    // Warm sunlit key + cool sky fill (direct contact crevice shading mirrors glTF COLOR_0 * albedo)
     let n_dot_l = n.dot(key_dir).max(0.0);
     let sh = if n_dot_l > 0.0 {
         0.52 + 0.48 * shadow.sample_pcf(world_pos, n)
     } else {
         0.52
     };
-    let key_col = Vec3::new(1.06, 1.01, 0.94) * (n_dot_l * sh);
-    let fill_col = Vec3::new(0.28, 0.34, 0.44) * n.dot(fill_dir).max(0.0);
+    let direct_ao = 0.40 + 0.60 * v_ao;
+    let key_col = Vec3::new(1.06, 1.01, 0.94) * (n_dot_l * sh * direct_ao);
+    let fill_col = Vec3::new(0.28, 0.34, 0.44) * (n.dot(fill_dir).max(0.0) * direct_ao);
 
     let diffuse_color = albedo * (1.0 - metal * 0.82);
     let mut color = diffuse_color.mul_elem(hemi + key_col + fill_col);
@@ -426,22 +450,22 @@ fn shade_pbr(
     let h_key = (key_dir + v).normalized();
     let shininess = (2.0 / (rough * rough).max(0.004) - 2.0).clamp(6.0, 256.0);
     let spec_n = n.dot(h_key).max(0.0).powf(shininess);
-    let spec_strength = (1.0 - rough * 0.78) * (0.34 + 0.66 * metal) * (0.28 + 0.72 * sh);
+    let spec_strength = (1.0 - rough * 0.78) * (0.34 + 0.66 * metal) * (0.28 + 0.72 * sh) * (0.5 + 0.5 * v_ao);
     let spec_tint = Vec3::ONE.lerp(albedo, metal);
     color = color + spec_tint * (spec_n * spec_strength);
 
     // Subtle crisp Fresnel rim for silhouette separation
-    let rim = (1.0 - n.dot(v).abs()).powf(3.2) * (0.08 + 0.16 * (1.0 - rough));
+    let rim = (1.0 - n.dot(v).abs()).powf(3.2) * (0.08 + 0.16 * (1.0 - rough)) * (0.5 + 0.5 * v_ao);
     color = color + Vec3::new(0.55, 0.62, 0.74) * rim;
 
     // Metallic studio environment reflection
     if metal > 0.05 {
         let refl_y = (n * (2.0 * n.dot(v)) - v).y * 0.5 + 0.5;
         let env = ground.lerp(Vec3::new(0.76, 0.82, 0.92), refl_y.clamp(0.0, 1.0));
-        color = color + albedo.mul_elem(env) * (metal * (1.0 - rough * 0.55) * 0.52 * ao);
+        color = color + albedo.mul_elem(env) * (metal * (1.0 - rough * 0.55) * 0.52 * eff_ao);
     }
 
-    // Self-lit emissive
+    // Self-lit emissive (never attenuated by AO)
     color = color + emissive * 1.2;
 
     // Gentle highlight compression preserving true vibrant palette colors
@@ -615,20 +639,23 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                             };
                             let idx = local_y * sw + x;
                             if z < d_band[idx] {
-                                d_band[idx] = z;
                                 let wp = pt.tri.a * b0 + pt.tri.b * b1 + pt.tri.c * b2;
                                 let wn = pt.tri.na * b0 + pt.tri.nb * b1 + pt.tri.nc * b2;
                                 let wuv = Vec2::new(
                                     pt.tri.uv.x * b0 + pt.tri.uv_b.x * b1 + pt.tri.uv_c.x * b2,
                                     pt.tri.uv.y * b0 + pt.tri.uv_b.y * b1 + pt.tri.uv_c.y * b2,
                                 );
-                                let (rgb, _) = shade_pbr(
-                                    wp, wn, cam_ref.pos, wuv, pt.tri, tex_ref, palette, shadow_ref, key_dir, fill_dir,
+                                let w_ao = pt.tri.ao[0] * b0 + pt.tri.ao[1] * b1 + pt.tri.ao[2] * b2;
+                                let (rgb, alpha) = shade_pbr(
+                                    wp, wn, cam_ref.pos, wuv, w_ao, pt.tri, tex_ref, palette, shadow_ref, key_dir, fill_dir,
                                 );
-                                let p = idx * 3;
-                                c_band[p] = rgb[0];
-                                c_band[p + 1] = rgb[1];
-                                c_band[p + 2] = rgb[2];
+                                if alpha >= 0.5 {
+                                    d_band[idx] = z;
+                                    let p = idx * 3;
+                                    c_band[p] = rgb[0];
+                                    c_band[p + 1] = rgb[1];
+                                    c_band[p + 2] = rgb[2];
+                                }
                             }
                         }
                     }
@@ -670,13 +697,16 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                         pt.tri.uv.x * b0 + pt.tri.uv_b.x * b1 + pt.tri.uv_c.x * b2,
                         pt.tri.uv.y * b0 + pt.tri.uv_b.y * b1 + pt.tri.uv_c.y * b2,
                     );
+                    let w_ao = pt.tri.ao[0] * b0 + pt.tri.ao[1] * b1 + pt.tri.ao[2] * b2;
                     let (rgb, alpha) = shade_pbr(
-                        wp, wn, cam.pos, wuv, pt.tri, mesh.textures.as_slice(), palette, &shadow, key_dir, fill_dir,
+                        wp, wn, cam.pos, wuv, w_ao, pt.tri, mesh.textures.as_slice(), palette, &shadow, key_dir, fill_dir,
                     );
-                    let p = idx * 3;
-                    color_buf[p] = rgb[0] * alpha + color_buf[p] * (1.0 - alpha);
-                    color_buf[p + 1] = rgb[1] * alpha + color_buf[p + 1] * (1.0 - alpha);
-                    color_buf[p + 2] = rgb[2] * alpha + color_buf[p + 2] * (1.0 - alpha);
+                    if alpha > 1e-4 {
+                        let p = idx * 3;
+                        color_buf[p] = rgb[0] * alpha + color_buf[p] * (1.0 - alpha);
+                        color_buf[p + 1] = rgb[1] * alpha + color_buf[p + 1] * (1.0 - alpha);
+                        color_buf[p + 2] = rgb[2] * alpha + color_buf[p + 2] * (1.0 - alpha);
+                    }
                 }
             }
         }

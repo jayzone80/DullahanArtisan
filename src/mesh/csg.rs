@@ -381,6 +381,7 @@ fn polygons_to_mesh(polys: Vec<Polygon>) -> Mesh {
                 tex_id: None,
                 rigid_bone: None,
                 part_tag: None,
+                ao: [1.0; 3],
             });
         }
     }
@@ -819,6 +820,7 @@ pub fn simplify_coplanar_mesh(mesh: &Mesh, weld_eps: f32) -> Mesh {
                     tex_id: tmpl.tex_id,
                     rigid_bone: tmpl.rigid_bone,
                     part_tag: tmpl.part_tag,
+                    ao: [1.0; 3],
                 });
             }
         } else {

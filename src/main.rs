@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use dullahan_artisan::common::math::parse_hex_rgba;
+use dullahan_artisan::mesh::ao::bake_mesh_ao;
 use dullahan_artisan::mesh::gltf::{export_glb, export_gltf_json};
+use dullahan_artisan::mesh::lod::decimate_mesh_lod;
 use dullahan_artisan::mesh::palette::Palette;
 use dullahan_artisan::mesh::parser::load_and_compile_model_with_overrides;
 use dullahan_artisan::mesh::render::{
@@ -155,6 +157,12 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut hud_override: Option<bool> = None;
     let mut cli_overrides: HashMap<String, String> = HashMap::new();
     let mut cli_morphs: Vec<(String, f32)> = Vec::new();
+    let mut bake_ao_cli = false;
+    let mut ao_samples_ov: Option<usize> = None;
+    let mut ao_radius_ov: Option<f32> = None;
+    let mut ao_strength_ov: Option<f32> = None;
+    let mut target_tris: Option<usize> = None;
+    let mut lod_specs: Vec<f32> = Vec::new();
     let mut opts = RenderOptions::default();
 
     let mut i = 0;
@@ -293,6 +301,65 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                 let v = args.get(i).ok_or("--hud requires 0|1")?;
                 hud_override = Some(v != "0" && !v.eq_ignore_ascii_case("false"));
             }
+            "--bake-ao" | "--ao" => bake_ao_cli = true,
+            "--ao-samples" => {
+                i += 1;
+                bake_ao_cli = true;
+                ao_samples_ov = Some(
+                    args.get(i)
+                        .ok_or("--ao-samples requires N")?
+                        .parse()
+                        .map_err(|_| "bad --ao-samples")?,
+                );
+            }
+            "--ao-radius" => {
+                i += 1;
+                bake_ao_cli = true;
+                ao_radius_ov = Some(
+                    args.get(i)
+                        .ok_or("--ao-radius requires R")?
+                        .parse()
+                        .map_err(|_| "bad --ao-radius")?,
+                );
+            }
+            "--ao-strength" => {
+                i += 1;
+                bake_ao_cli = true;
+                ao_strength_ov = Some(
+                    args.get(i)
+                        .ok_or("--ao-strength requires 0..1.5")?
+                        .parse()
+                        .map_err(|_| "bad --ao-strength")?,
+                );
+            }
+            "--tris" => {
+                i += 1;
+                target_tris = Some(
+                    args.get(i)
+                        .ok_or("--tris requires N")?
+                        .parse()
+                        .map_err(|_| "bad --tris")?,
+                );
+            }
+            "--lod" | "--lods" => {
+                i += 1;
+                let spec = args
+                    .get(i)
+                    .ok_or("--lod requires ratios or tri counts (e.g. 0.5,0.25 or 4000,1500)")?;
+                for item in spec.split(',') {
+                    let s = item.trim();
+                    if s.is_empty() {
+                        continue;
+                    }
+                    let v: f32 = s
+                        .parse()
+                        .map_err(|_| format!("invalid --lod value '{s}'"))?;
+                    if v <= 0.0 {
+                        return Err(format!("--lod value '{s}' must be > 0"));
+                    }
+                    lod_specs.push(v);
+                }
+            }
             a if !a.starts_with('-') && input.is_none() => input = Some(PathBuf::from(a)),
             other => return Err(format!("unknown mesh arg '{other}'")),
         }
@@ -328,6 +395,28 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
         }
     }
 
+    // Optional baked per-vertex AO (`--bake-ao` or `.mdl` `ao ...` directive)
+    if bake_ao_cli || parsed.ao_options.is_some() {
+        let mut ao_opts = parsed.ao_options.unwrap_or_default();
+        if let Some(s) = ao_samples_ov {
+            ao_opts.samples = s;
+        }
+        if let Some(r) = ao_radius_ov {
+            ao_opts.radius = r;
+        }
+        if let Some(st) = ao_strength_ov {
+            ao_opts.strength = st;
+        }
+        bake_mesh_ao(&mut parsed.mesh, &ao_opts);
+    }
+
+    // Optional in-place QEM decimation (`--tris N`)
+    if let Some(tt) = target_tris {
+        if tt < parsed.mesh.total_visual_tris() {
+            parsed.mesh = decimate_mesh_lod(&parsed.mesh, tt);
+        }
+    }
+
     let mut export_info = String::new();
     let mut draws = if parsed.mesh.tris.iter().any(|t| t.is_translucent) { 2 } else { 1 };
     if let Some(ref out_p) = out_model {
@@ -355,6 +444,49 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             draws = stats.draw_calls;
             std::fs::write(out_p, &glb).map_err(|e| format!("write glb: {e}"))?;
             export_info = format!(" glb={:.1}KB valid=PASS", glb.len() as f64 / 1024.0);
+        }
+
+        // Optional QEM Auto-LOD chain (`--lod 0.5,0.25` -> `<stem>_lod1.<ext>`, `<stem>_lod2.<ext>`)
+        if !lod_specs.is_empty() {
+            let base_tris = parsed.mesh.total_visual_tris();
+            let stem = out_p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&parsed.name);
+            let ext = out_p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or(if is_gltf { "gltf" } else { "glb" });
+            let parent = out_p.parent().unwrap_or_else(|| Path::new(""));
+            let mut lod_summaries = Vec::with_capacity(lod_specs.len());
+            for (li, &spec) in lod_specs.iter().enumerate() {
+                let target = if spec <= 1.0 {
+                    ((base_tris as f32 * spec).round() as usize).max(4)
+                } else {
+                    (spec.round() as usize).max(4)
+                };
+                let lod_mesh = decimate_mesh_lod(&parsed.mesh, target);
+                let lod_idx = li + 1;
+                let lod_name = format!("{}_lod{lod_idx}", parsed.name);
+                let lod_path = parent.join(format!("{stem}_lod{lod_idx}.{ext}"));
+                if is_gltf {
+                    let (json, _) = export_gltf_json(&lod_mesh, &palette, &lod_name, ext_pal.as_deref())?;
+                    let rep = validate_gltf_json_str(&json)?;
+                    if !rep.is_ok() {
+                        return Err(format!("LOD{lod_idx} glTF validation failed: {}", rep.errors.join("; ")));
+                    }
+                    std::fs::write(&lod_path, json.as_bytes()).map_err(|e| format!("write lod{lod_idx}: {e}"))?;
+                } else {
+                    let (glb, _) = export_glb(&lod_mesh, &palette, &lod_name, ext_pal.as_deref())?;
+                    let rep = validate_glb_bytes(&glb)?;
+                    if !rep.is_ok() {
+                        return Err(format!("LOD{lod_idx} GLB validation failed: {}", rep.errors.join("; ")));
+                    }
+                    std::fs::write(&lod_path, &glb).map_err(|e| format!("write lod{lod_idx}: {e}"))?;
+                }
+                lod_summaries.push(format!("lod{lod_idx}:{}", lod_mesh.total_visual_tris()));
+            }
+            export_info.push_str(&format!(" lods=[{}]", lod_summaries.join(",")));
         }
     }
 
@@ -1199,7 +1331,8 @@ fn print_usage() {
 USAGE:
   artisan pal <file.pal> [-o <prefix>] [--sheet <png>]
   artisan mesh <file.mdl> [-p <pal>] [-o <out.glb|.gltf>] [--ext-pal <prefix>]
-               [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--render <png>] [--turn <png>] [--focus <id>]
+               [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
+               [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
                [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--hud 0|1]
@@ -1241,12 +1374,12 @@ Note:   #RRGGBBAA with alpha<FF auto-routes triangles into an optional 2nd BLEND
     if topic == "all" || topic == "mesh" {
         println!(
             r#"=== MESH (.mdl) — Right-handed Y-up (+X right, +Y up, +Z front, Y=0 ground), CCW outward ===
-Directives: pal <rel.pal> | inc <rel.mdl> (or use <rel.mdl>) | $var = <expr> (+ - * / ^ sin cos tan sind cosd atan2 atan2d sqrt abs min max pi)
-Textures:   tex <name> <path.tex|png_prefix> [tile=2,2] [res=512]   (embeds PBR BaseColor+Normal+ORM + glTF TANGENT!)
+Directives: pal <rel.pal> | inc <rel.mdl> (or use <rel.mdl>) | ao [strength=.68] [radius=0] [samples=24] | $var = <expr>
+Textures:   tex <name> <path.tex|path.svg|png_prefix> [tile=2,2] [res=512] [emit=0] [alpha=opaque|blend|mask] [rough=.85] [ds=0|1]
             band <name> <tex_name> <v0..v1|u0,v0,u1,v1>             (named trim-sheet band; use directly as <mat> or uv=<band>!)
-Blocks:     def <name> ... end | grp [@id] [mat] [x,y,z] [flags...] ... end
+Blocks:     def <name> [p1=def1 p2 ...] ... end | grp [@id] [mat] [x,y,z] [flags...] ... end
 ChildNodes: node <name> [x,y,z] [r=rx,ry,rz] [s=sx,sy,sz] [m=...] ... end  (nestable glTF child mesh w/ local pivot!)
-Sockets:    socket <name> [x,y,z] [r=rx,ry,rz] [bone=<name>] [m=x|y|z|xz]  (empty transform child node; valid at root, inside node, or inside skel; m=x auto-mirrors _L<->_R)
+Sockets:    socket <name> [x,y,z] [r=rx,ry,rz] [bone=<name>] [m=x|y|z|xz]  (empty transform child node; valid at root, inside grp/use, inside node, or inside skel; inherits enclosing grp transforms & auto-mirrors _L<->_R)
 Skeleton:   skel ... end  (alias: rig; exports glTF 2.0 `skins` w/ auto smooth skinning + optional rigid `bone=<name>`)
             bone <name> <parent|-> <head_x,y,z> <tail_x,y,z> [r=rad] [falloff=3] [m=x]
             socket <name> <parent_bone|-> <x,y,z> [r=rx,ry,rz] [m=x|y|z|xz]
@@ -1270,7 +1403,8 @@ Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets orga
             SDF prims: sph <x,y,z> <r> | ell <x,y,z> <rx,ry,rz> | cap <x0,y0,z0> <x1,y1,z1> <r0[,r1]>
                        box <x,y,z> <sx,sy,sz> [rnd=r] | cyl <x,y,z> <r,h> [rnd=r] | tor <x,y,z> <R,r>
             SDF ops:   [add|sub|int|paint] <prim> ... [k=0] [r=rx,ry,rz] [m=x|y|z|xz]
-Instance:   use [@id] <name> [x,y,z] [flags...] [ov=old:new,...]
+Instance:   use [@id] <name> [x,y,z] [param=val ...] [flags...] [ov=old:new,...]
+Decals:     decal [@id] <path.svg> <x,y,z> <w,h> [res=256] [emit=0] [alpha=blend|mask|opaque] [rough=.45] [ds=0|1] [flags...]  (alias: svg)
 Materials:  <swatch_name> | <tex_name> | <band_name> | cell:c,r | uv:u,v
 Primitives (1 line each; prefix `!` on any curve vertex to pin a sharp corner):
   box [@id] <mat> <x,y,z> <sx,sy,sz>          [t=tx,tz] [o=ox,oz] [bev=b] [fc=...]
@@ -1299,7 +1433,7 @@ Universal flags:
   shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
-CLI flags:  --ov old:new[,old2:new2] (repeatable atomic palette swatch swap)  --ext-pal <prefix>  --sockets
+CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
 "#
         );
     }
