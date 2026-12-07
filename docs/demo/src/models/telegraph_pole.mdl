@@ -13,9 +13,9 @@ cyl stone_trim_grad 0,-0.4,0 0.22,0.19,0.75 seg=8 a=b bev=0.015 wn=1 grad=y:0.15
 grp 0,6.65,0
   box wood_grad 0,0,0      1.85,0.11,0.11 bev=0.012 wn=1 grad=y:0.2..0.9
   box wood_grad 0,-0.62,0  1.45,0.10,0.10 bev=0.012 wn=1 grad=y:0.2..0.9
-  # Iron diagonal knee straps
-  box iron_dark -0.34,-0.22,0.06  0.66,0.035,0.025 r=0,0,36  m=x
-  box iron_dark -0.28,-0.80,0.06  0.54,0.035,0.025 r=0,0,36  m=x
+  # Iron diagonal knee straps (V-braces strutting UP from the pole below to support both crossarms!)
+  box iron_dark -0.32,-0.22,0.06  0.66,0.035,0.025 r=0,0,-36  m=x
+  box iron_dark -0.26,-0.80,0.06  0.54,0.035,0.025 r=0,0,-36  m=x
   # White ceramic insulators perched on pins
   cyl iron_dark     -0.76,0.06,0  0.018,0.018,0.12 seg=6 a=b m=x
   cyl ceramic_white -0.76,0.14,0  0.048,0.038,0.09 seg=10 a=b bev=0.010 wn=1 m=x
