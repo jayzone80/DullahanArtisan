@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use dullahan_artisan::common::math::parse_hex_rgba;
+use dullahan_artisan::common::math::{parse_hex_rgba, Vec3};
+use dullahan_artisan::common::png::decode_png;
 use dullahan_artisan::mesh::ao::bake_mesh_ao;
 use dullahan_artisan::mesh::gltf::{export_glb, export_gltf_json};
 use dullahan_artisan::mesh::lod::decimate_mesh_lod;
@@ -10,7 +11,7 @@ use dullahan_artisan::mesh::palette::Palette;
 use dullahan_artisan::mesh::parser::load_and_compile_model_with_overrides;
 use dullahan_artisan::mesh::render::{
     render_anim_paths_png, render_anim_sheet_png, render_to_png, render_turntable_png,
-    RenderOptions,
+    CompareMode, RefImage, RenderMode, RenderOptions,
 };
 use dullahan_artisan::mesh::validator::{validate_file as validate_gltf_file, validate_glb_bytes, validate_gltf_json_str};
 use dullahan_artisan::sfx::diagnostics::{analyze_wav, render_diagnostic_png};
@@ -171,6 +172,17 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut ao_strength_ov: Option<f32> = None;
     let mut target_tris: Option<usize> = None;
     let mut lod_specs: Vec<f32> = Vec::new();
+    let mut ref_path: Option<PathBuf> = None;
+    let mut load_camera_name: Option<String> = None;
+    let mut save_camera_name: Option<String> = None;
+    let mut yaw_ov: Option<f32> = None;
+    let mut pitch_ov: Option<f32> = None;
+    let mut fov_ov: Option<f32> = None;
+    let mut fill_ov: Option<f32> = None;
+    let mut ortho_ov: Option<bool> = None;
+    let mut target_ov: Option<Vec3> = None;
+    let mut dist_ov: Option<f32> = None;
+    let mut offset_ov: Option<[f32; 2]> = None;
     let mut opts = RenderOptions::default();
 
     let mut i = 0;
@@ -261,29 +273,111 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             }
             "--yaw" => {
                 i += 1;
-                opts.yaw_deg = args.get(i).ok_or("--yaw requires deg")?.parse().map_err(|_| "bad --yaw")?;
+                yaw_ov = Some(args.get(i).ok_or("--yaw requires deg")?.parse().map_err(|_| "bad --yaw")?);
             }
             "--pitch" => {
                 i += 1;
-                opts.pitch_deg = args.get(i).ok_or("--pitch requires deg")?.parse().map_err(|_| "bad --pitch")?;
+                pitch_ov = Some(args.get(i).ok_or("--pitch requires deg")?.parse().map_err(|_| "bad --pitch")?);
             }
             "--fov" => {
                 i += 1;
-                opts.fov_deg = args.get(i).ok_or("--fov requires deg")?.parse().map_err(|_| "bad --fov")?;
+                fov_ov = Some(args.get(i).ok_or("--fov requires deg")?.parse().map_err(|_| "bad --fov")?);
             }
             "--fill" => {
                 i += 1;
-                opts.fill = args.get(i).ok_or("--fill requires 0.1..0.96")?.parse().map_err(|_| "bad --fill")?;
+                fill_ov = Some(args.get(i).ok_or("--fill requires 0.1..0.96")?.parse().map_err(|_| "bad --fill")?);
+            }
+            "--target" => {
+                i += 1;
+                let s = args.get(i).ok_or("--target requires x,y,z")?;
+                let parts: Vec<f32> = s
+                    .split(',')
+                    .map(|p| p.trim().parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("bad --target '{s}' (expected x,y,z)"))?;
+                if parts.len() != 3 {
+                    return Err(format!("bad --target '{s}' (expected x,y,z)"));
+                }
+                target_ov = Some(Vec3::new(parts[0], parts[1], parts[2]));
+            }
+            "--distance" | "--dist" => {
+                i += 1;
+                dist_ov = Some(args.get(i).ok_or("--distance requires meters")?.parse().map_err(|_| "bad --distance")?);
+            }
+            "--offset" => {
+                i += 1;
+                let s = args.get(i).ok_or("--offset requires dx,dy")?;
+                let parts: Vec<f32> = s
+                    .split(',')
+                    .map(|p| p.trim().parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("bad --offset '{s}' (expected dx,dy)"))?;
+                if parts.len() != 2 {
+                    return Err(format!("bad --offset '{s}' (expected dx,dy)"));
+                }
+                offset_ov = Some([parts[0], parts[1]]);
+            }
+            "--camera" | "--cam" => {
+                i += 1;
+                load_camera_name = Some(args.get(i).ok_or("--camera requires preset name")?.clone());
+            }
+            "--save-camera" | "--save-cam" => {
+                i += 1;
+                save_camera_name = Some(args.get(i).ok_or("--save-camera requires preset name")?.clone());
+            }
+            "--mode" => {
+                i += 1;
+                let m = args.get(i).ok_or("--mode requires shaded|matcap|orientation|normals|silhouette")?;
+                opts.mode = RenderMode::parse(m)?;
+            }
+            "--only" => {
+                i += 1;
+                let list = args.get(i).ok_or("--only requires @id1[,@id2,...]")?;
+                for item in list.split(',') {
+                    let s = item.trim().strip_prefix('@').unwrap_or(item.trim());
+                    if !s.is_empty() {
+                        opts.only_parts.push(s.to_string());
+                    }
+                }
+            }
+            "--hide" => {
+                i += 1;
+                let list = args.get(i).ok_or("--hide requires @id1[,@id2,...]")?;
+                for item in list.split(',') {
+                    let s = item.trim().strip_prefix('@').unwrap_or(item.trim());
+                    if !s.is_empty() {
+                        opts.hide_parts.push(s.to_string());
+                    }
+                }
+            }
+            "--ref" | "--reference" => {
+                i += 1;
+                ref_path = Some(PathBuf::from(args.get(i).ok_or("--ref requires png path")?));
+            }
+            "--compare" => {
+                i += 1;
+                let m = args.get(i).ok_or("--compare requires side-by-side|overlay|silhouette")?;
+                opts.compare_mode = CompareMode::parse(m)?;
+            }
+            "--overlay-opacity" => {
+                i += 1;
+                opts.overlay_opacity = args
+                    .get(i)
+                    .ok_or("--overlay-opacity requires 0..1")?
+                    .parse()
+                    .map_err(|_| "bad --overlay-opacity")?;
             }
             "--bg" => {
                 i += 1;
                 opts.bg = parse_hex_rgba(args.get(i).ok_or("--bg requires #hex")?)?;
             }
-            "--ortho" => opts.ortho = true,
+            "--ortho" => ortho_ov = Some(true),
+            "--perspective" => ortho_ov = Some(false),
             "--wire" | "--wireframe" => opts.wireframe = true,
             "--colliders" => opts.show_colliders = true,
             "--bones" | "--rig" => opts.show_bones = true,
             "--sockets" | "--socket" => opts.show_sockets = true,
+            "--lattice" | "--show-lattice" => opts.show_lattice = true,
             "--morph" | "--shape" => {
                 i += 1;
                 let spec = args
@@ -375,6 +469,51 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     }
 
     let in_path = input.ok_or("mesh requires <file.mdl>")?;
+    let cam_file = in_path.with_extension("cameras.json");
+    if let Some(ref cname) = load_camera_name {
+        let preset = load_camera_preset(&cam_file, cname)?;
+        opts.yaw_deg = preset.yaw;
+        opts.pitch_deg = preset.pitch;
+        opts.fov_deg = preset.fov;
+        opts.fill = preset.fill;
+        opts.ortho = preset.ortho;
+        opts.target = preset.target;
+        opts.distance = preset.distance;
+        opts.offset = preset.offset;
+    }
+    if let Some(v) = yaw_ov { opts.yaw_deg = v; }
+    if let Some(v) = pitch_ov { opts.pitch_deg = v; }
+    if let Some(v) = fov_ov { opts.fov_deg = v; }
+    if let Some(v) = fill_ov { opts.fill = v; }
+    if let Some(v) = ortho_ov { opts.ortho = v; }
+    if let Some(v) = target_ov { opts.target = Some(v); }
+    if let Some(v) = dist_ov { opts.distance = Some(v); }
+    if let Some(v) = offset_ov { opts.offset = v; }
+    if let Some(ref cname) = save_camera_name {
+        let preset = SavedCamera {
+            yaw: opts.yaw_deg,
+            pitch: opts.pitch_deg,
+            fov: opts.fov_deg,
+            fill: opts.fill,
+            ortho: opts.ortho,
+            target: opts.target,
+            distance: opts.distance,
+            offset: opts.offset,
+        };
+        save_camera_preset(&cam_file, cname, &preset)?;
+    }
+    if let Some(ref rp) = ref_path {
+        let bytes = std::fs::read(rp)
+            .map_err(|e| format!("failed to read reference PNG '{}': {e}", rp.display()))?;
+        let dec = decode_png(&bytes)
+            .map_err(|e| format!("failed to decode reference PNG '{}': {e}", rp.display()))?;
+        opts.ref_image = Some(RefImage {
+            width: dec.width,
+            height: dec.height,
+            rgba: dec.rgba,
+        });
+    }
+
     let (mut parsed, palette, _pal_path) =
         load_and_compile_model_with_overrides(&in_path, pal_override.as_deref(), &cli_overrides)?;
 
@@ -1332,6 +1471,228 @@ fn parse_size(s: &str) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
+#[derive(Debug, Clone)]
+struct SavedCamera {
+    yaw: f32,
+    pitch: f32,
+    fov: f32,
+    fill: f32,
+    ortho: bool,
+    target: Option<Vec3>,
+    distance: Option<f32>,
+    offset: [f32; 2],
+}
+
+fn load_all_cameras(path: &Path) -> Result<std::collections::BTreeMap<String, SavedCamera>, String> {
+    use std::collections::BTreeMap;
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read camera presets '{}': {e}", path.display()))?;
+    let mut map = BTreeMap::new();
+    // Simple deterministic JSON parser for our `{ "name": { ... }, ... }` camera preset file
+    let bytes = text.as_bytes();
+    let mut p = 0usize;
+    let skip_ws = |p: &mut usize| {
+        while *p < bytes.len() && bytes[*p].is_ascii_whitespace() {
+            *p += 1;
+        }
+    };
+    let read_str = |p: &mut usize| -> Option<String> {
+        skip_ws(p);
+        if *p >= bytes.len() || bytes[*p] != b'"' {
+            return None;
+        }
+        *p += 1;
+        let mut s = String::new();
+        while *p < bytes.len() && bytes[*p] != b'"' {
+            if bytes[*p] == b'\\' && *p + 1 < bytes.len() {
+                *p += 1;
+            }
+            s.push(bytes[*p] as char);
+            *p += 1;
+        }
+        if *p < bytes.len() && bytes[*p] == b'"' {
+            *p += 1;
+        }
+        Some(s)
+    };
+    let read_token = |p: &mut usize| -> String {
+        skip_ws(p);
+        let start = *p;
+        while *p < bytes.len()
+            && !matches!(bytes[*p], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t')
+        {
+            *p += 1;
+        }
+        text[start..*p].to_string()
+    };
+    let read_f32_array = |p: &mut usize| -> Option<Vec<f32>> {
+        skip_ws(p);
+        if *p >= bytes.len() || bytes[*p] != b'[' {
+            return None;
+        }
+        *p += 1;
+        let mut vals = Vec::new();
+        loop {
+            skip_ws(p);
+            if *p >= bytes.len() || bytes[*p] == b']' {
+                if *p < bytes.len() {
+                    *p += 1;
+                }
+                break;
+            }
+            let tok = read_token(p);
+            if let Ok(v) = tok.parse::<f32>() {
+                vals.push(v);
+            }
+            skip_ws(p);
+            if *p < bytes.len() && bytes[*p] == b',' {
+                *p += 1;
+            }
+        }
+        Some(vals)
+    };
+
+    skip_ws(&mut p);
+    if p < bytes.len() && bytes[p] == b'{' {
+        p += 1;
+    }
+    while p < bytes.len() {
+        skip_ws(&mut p);
+        if p >= bytes.len() || bytes[p] == b'}' {
+            break;
+        }
+        let Some(cam_name) = read_str(&mut p) else {
+            break;
+        };
+        skip_ws(&mut p);
+        if p < bytes.len() && bytes[p] == b':' {
+            p += 1;
+        }
+        skip_ws(&mut p);
+        if p >= bytes.len() || bytes[p] != b'{' {
+            break;
+        }
+        p += 1;
+        let mut c = SavedCamera {
+            yaw: 35.0,
+            pitch: 24.0,
+            fov: 35.0,
+            fill: 0.88,
+            ortho: false,
+            target: None,
+            distance: None,
+            offset: [0.0, 0.0],
+        };
+        while p < bytes.len() {
+            skip_ws(&mut p);
+            if p >= bytes.len() || bytes[p] == b'}' {
+                if p < bytes.len() {
+                    p += 1;
+                }
+                break;
+            }
+            let Some(k) = read_str(&mut p) else {
+                break;
+            };
+            skip_ws(&mut p);
+            if p < bytes.len() && bytes[p] == b':' {
+                p += 1;
+            }
+            skip_ws(&mut p);
+            match k.as_str() {
+                "yaw" => if let Ok(v) = read_token(&mut p).parse() { c.yaw = v; },
+                "pitch" => if let Ok(v) = read_token(&mut p).parse() { c.pitch = v; },
+                "fov" => if let Ok(v) = read_token(&mut p).parse() { c.fov = v; },
+                "fill" => if let Ok(v) = read_token(&mut p).parse() { c.fill = v; },
+                "ortho" => c.ortho = read_token(&mut p) == "true",
+                "distance" => {
+                    let t = read_token(&mut p);
+                    c.distance = if t == "null" { None } else { t.parse().ok() };
+                }
+                "target" => {
+                    if p < bytes.len() && bytes[p] == b'[' {
+                        if let Some(v) = read_f32_array(&mut p) {
+                            if v.len() == 3 {
+                                c.target = Some(Vec3::new(v[0], v[1], v[2]));
+                            }
+                        }
+                    } else {
+                        let _ = read_token(&mut p);
+                        c.target = None;
+                    }
+                }
+                "offset" => {
+                    if let Some(v) = read_f32_array(&mut p) {
+                        if v.len() == 2 {
+                            c.offset = [v[0], v[1]];
+                        }
+                    }
+                }
+                _ => {
+                    if p < bytes.len() && bytes[p] == b'[' {
+                        let _ = read_f32_array(&mut p);
+                    } else if p < bytes.len() && bytes[p] == b'"' {
+                        let _ = read_str(&mut p);
+                    } else {
+                        let _ = read_token(&mut p);
+                    }
+                }
+            }
+            skip_ws(&mut p);
+            if p < bytes.len() && bytes[p] == b',' {
+                p += 1;
+            }
+        }
+        map.insert(cam_name, c);
+        skip_ws(&mut p);
+        if p < bytes.len() && bytes[p] == b',' {
+            p += 1;
+        }
+    }
+    Ok(map)
+}
+
+fn load_camera_preset(path: &Path, name: &str) -> Result<SavedCamera, String> {
+    let map = load_all_cameras(path)?;
+    map.get(name).cloned().ok_or_else(|| {
+        let avail: Vec<&str> = map.keys().map(|s| s.as_str()).collect();
+        format!(
+            "camera preset '{name}' not found in '{}' (available: {})",
+            path.display(),
+            if avail.is_empty() { "none".to_string() } else { avail.join(", ") }
+        )
+    })
+}
+
+fn save_camera_preset(path: &Path, name: &str, cam: &SavedCamera) -> Result<(), String> {
+    let mut map = load_all_cameras(path)?;
+    map.insert(name.to_string(), cam.clone());
+    let mut out = String::from("{\n");
+    let total = map.len();
+    for (idx, (k, c)) in map.iter().enumerate() {
+        let tgt = match c.target {
+            Some(v) => format!("[{:.4}, {:.4}, {:.4}]", v.x, v.y, v.z),
+            None => "null".to_string(),
+        };
+        let dist = match c.distance {
+            Some(d) => format!("{:.4}", d),
+            None => "null".to_string(),
+        };
+        let comma = if idx + 1 < total { "," } else { "" };
+        out.push_str(&format!(
+            "  \"{k}\": {{\"yaw\": {:.3}, \"pitch\": {:.3}, \"fov\": {:.3}, \"fill\": {:.3}, \"ortho\": {}, \"target\": {tgt}, \"distance\": {dist}, \"offset\": [{:.4}, {:.4}]}}{comma}\n",
+            c.yaw, c.pitch, c.fov, c.fill, c.ortho, c.offset[0], c.offset[1]
+        ));
+    }
+    out.push_str("}\n");
+    ensure_parent(path)?;
+    std::fs::write(path, out)
+        .map_err(|e| format!("failed to write camera presets '{}': {e}", path.display()))
+}
+
 fn print_usage() {
     println!(
         r#"Dullahan Artisan (`artisan`) — headless LLM-native 3D PBR & procedural audio compiler
@@ -1340,10 +1701,12 @@ USAGE:
   artisan pal <file.pal> [-o <prefix>] [--sheet <png>]
   artisan mesh <file.mdl> [-p <pal>] [-o <out.glb|.gltf>] [--ext-pal <prefix>]
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
-               [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>]
+               [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>] [--only ids] [--hide ids]
+               [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette]
+               [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
-               [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--hud 0|1]
+               [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
   artisan sfx <file.sfx> [-k <kit>] [-o <out.wav>] [--var N]
               [--plot <png>] [--size WxH] [--seed S]
   artisan svg <file.svg> [-o <out.png>] [--preview <qa.png>]
@@ -1406,6 +1769,9 @@ Actions:    anim <name> [dur=1] [fps=24] [loop=0|1] ... end   (alias: action; gl
             ev  <sec|Nf> <event_name> [data...]               (e.g. ev 0.00 sfx:footstep_l)
 Colliders:  col <node_name> [x,y,z] [flags...] ... end   (exports separate child glTF node; mat optional inside)
 ConvexHull: hull [@id] [mat] [x,y,z] [bev=b] [flags...] ... end  (3D convex hull wrapping child prims and/or `pt x,y,z` / `pts ...`; works inside `col`)
+LatticeFFD: lattice [@id] [x,y,z] [res=3,3,3] [interp=bspline|linear] [pad=0] [divs=nx,ny,nz] [target=@tag|all] ... end  (alias: ffd)
+            Edits: move <[u,v,w]> <dx,dy,dz> | scale <[u,v,w]> <s|sx,sy,sz> [pivot=center|origin|x,y,z] | rot <[u,v,w]> <rx,ry,rz> | align <[u,v,w]> <x|y|z=V>
+                   (each selector component in [u,v,w] accepts *, single index i, or range a..b; wraps child prims OR deforms target=@tag|all)
 SkinLoft:   skin [@id] <mat> [x,y,z] [cap=1] [closed=0|1] [curve=catmull|chaikin|bezier] [sub=4] [flags...] ... end
             ring [z=<v>|y=<v>|x=<v>] <[!]u0:v0,...> [curve=...] [sub=4]  |  band [s=r0..r1] <i0..i1> <mat>  (! pins sharp corners in curve/subdiv)
 Booleans:   csg [@id] [mat] [x,y,z] [simplify=1] [weld=1e-4] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>; auto coplanar face merge)
@@ -1445,7 +1811,9 @@ Universal flags:
   shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
-CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
+CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --lattice  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
+            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette
+            --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
 "#
         );
     }

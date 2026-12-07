@@ -5,6 +5,7 @@ pub mod curves;
 pub mod geom;
 pub mod gltf;
 pub mod hull;
+pub mod lattice;
 pub mod lod;
 pub mod morph;
 pub mod palette;

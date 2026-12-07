@@ -10,7 +10,7 @@ use dullahan_artisan::mesh::parser::{
 };
 use dullahan_artisan::mesh::render::{
     render_anim_paths_png, render_anim_sheet_png, render_to_png, render_turntable_png,
-    RenderOptions,
+    CompareMode, RefImage, RenderMode, RenderOptions,
 };
 use dullahan_artisan::mesh::validator::{validate_glb_bytes, validate_gltf_json_str};
 use dullahan_artisan::sfx::diagnostics::{analyze_wav, render_diagnostic_png};
@@ -1674,4 +1674,230 @@ end
     );
     let info = inspect_and_verify_png(&png).unwrap();
     assert_eq!((info.width, info.height), (320, 240));
+}
+
+#[test]
+fn diagnostic_modes_visibility_filters_ref_compare_and_ffd_lattice() {
+    let pal = Palette::load_file(Path::new("examples/palette.pal")).unwrap();
+
+    // 1. Test both wrapper-mode and target-mode FFD lattice (`bspline` + `divs=` + `scale`/`move`/`align`)
+    let mdl_src = r#"
+lattice @sculpted res=3,3,4 interp=bspline divs=4,4,6 sm=1
+  scale [*,2,3] 0.55,1.0,1.0
+  move  [*,2,1..2] 0,0.35,0
+  align [*,0,*] y=0
+  box steel_mid 0,0,0 1.2,0.8,2.4 a=b
+end
+
+box @target_part wood_oak 2.0,0,0 0.8,1.0,0.8 a=b subdiv=1 sm=1
+lattice target=@target_part res=3,3,3 interp=linear
+  scale [*,2,*] 0.5,1.0,0.5
+end
+"#;
+    let parsed = compile_model(mdl_src, "ffd_test", &pal).unwrap();
+    let bb = parsed.mesh.compute_bounds();
+    // Wrapper lattice lifted top-middle by +0.35 (smooth B-spline peak > 0.95 above original 0.80 height)
+    assert!(bb.max.y > 0.98, "expected B-spline lattice lift > 0.98, got {:.3}", bb.max.y);
+    assert!(bb.min.y.abs() < 1e-3, "align [*,0,*] y=0 should keep base grounded, got {:.4}", bb.min.y);
+
+    // Target lattice tapered top of @target_part from width 0.8 (x=1.6..2.4) down to ~0.4 (x=1.8..2.2)
+    let target_tag = parsed
+        .mesh
+        .tag_names
+        .iter()
+        .position(|n| n == "target_part")
+        .unwrap() as u16;
+    let mut top_min_x = f32::INFINITY;
+    let mut top_max_x = f32::NEG_INFINITY;
+    for t in &parsed.mesh.tris {
+        if t.part_tag == Some(target_tag) {
+            for p in [t.a, t.b, t.c] {
+                if p.y > 0.92 {
+                    top_min_x = top_min_x.min(p.x);
+                    top_max_x = top_max_x.max(p.x);
+                }
+            }
+        }
+    }
+    assert!(
+        (top_max_x - top_min_x) < 0.52,
+        "target lattice should narrow top width < 0.52, got {:.3}",
+        top_max_x - top_min_x
+    );
+
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "ffd_test", None).unwrap();
+    assert!(validate_glb_bytes(&glb).unwrap().is_ok());
+
+    // 2. Test all 5 diagnostic display modes (`shaded`, `matcap`, `orientation`, `normals`, `silhouette`)
+    for mode in [
+        RenderMode::Shaded,
+        RenderMode::Matcap,
+        RenderMode::Orientation,
+        RenderMode::Normals,
+        RenderMode::Silhouette,
+    ] {
+        let png = render_to_png(
+            &parsed.mesh,
+            &pal,
+            &RenderOptions {
+                width: 160,
+                height: 120,
+                mode,
+                ..RenderOptions::default()
+            },
+        );
+        let info = inspect_and_verify_png(&png).unwrap();
+        assert_eq!((info.width, info.height), (160, 120));
+    }
+
+    // 3. Test `--only` / `--hide` visibility filtering
+    let only_png = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            only_parts: vec!["sculpted".into()],
+            ..RenderOptions::default()
+        },
+    );
+    let hide_png = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            hide_parts: vec!["target_part".into()],
+            ..RenderOptions::default()
+        },
+    );
+    assert_eq!(only_png, hide_png, "--only @sculpted and --hide @target_part must produce identical renders");
+
+    // 4. Test reference comparison modes (`side-by-side`, `overlay`, `silhouette`)
+    let ref_png = dullahan_artisan::common::png::decode_png(&only_png).unwrap();
+    let ref_img = RefImage {
+        width: ref_png.width,
+        height: ref_png.height,
+        rgba: ref_png.rgba,
+    };
+    let sbs = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img.clone()),
+            compare_mode: CompareMode::SideBySide,
+            ..RenderOptions::default()
+        },
+    );
+    let sbs_info = inspect_and_verify_png(&sbs).unwrap();
+    assert_eq!((sbs_info.width, sbs_info.height), (320, 120));
+
+    let sil = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img.clone()),
+            compare_mode: CompareMode::Silhouette,
+            ..RenderOptions::default()
+        },
+    );
+    let sil_dec = dullahan_artisan::common::png::decode_png(&sil).unwrap();
+    // Must contain bright magenta silhouette outline pixels ([255, 40, 200])
+    let magenta_px = sil_dec
+        .rgba
+        .chunks_exact(4)
+        .filter(|px| px[0] == 255 && px[1] == 40 && px[2] == 200)
+        .count();
+    assert!(magenta_px > 40, "expected magenta silhouette outline pixels, got {magenta_px}");
+
+    let ov = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img),
+            compare_mode: CompareMode::Overlay,
+            overlay_opacity: 0.5,
+            ..RenderOptions::default()
+        },
+    );
+    assert!(inspect_and_verify_png(&ov).is_ok());
+
+    // 5. Test `--lattice` golden control-point cage overlay rendering
+    assert!(!parsed.mesh.lattices.is_empty(), "expected lattice cages recorded on mesh");
+    let lat_png = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            show_lattice: true,
+            ..RenderOptions::default()
+        },
+    );
+    let lat_dec = dullahan_artisan::common::png::decode_png(&lat_png).unwrap();
+    let gold_px = lat_dec
+        .rgba
+        .chunks_exact(4)
+        .filter(|px| px[0] >= 230 && px[1] >= 170 && px[2] <= 80)
+        .count();
+    assert!(gold_px > 20, "expected golden lattice cage overlay pixels, got {gold_px}");
+}
+
+#[test]
+fn showcase_lattice_stone_bridge_and_ref_scifi_dropship_compile_and_render() {
+    // 1. 3D FFD Lattice Stone Arch Bridge showcase
+    let (bridge, bridge_pal, _) =
+        load_and_compile_model(Path::new("examples/models/stone_arch_bridge.mdl"), None).unwrap();
+    assert!(!bridge.mesh.lattices.is_empty(), "stone_arch_bridge should retain lattice cage for --lattice");
+    let (bridge_glb, bridge_stats) = export_glb(&bridge.mesh, &bridge_pal, "stone_arch_bridge", None).unwrap();
+    assert!(bridge_stats.total_tris > 5000);
+    let rep = validate_glb_bytes(&bridge_glb).unwrap();
+    assert!(rep.is_ok(), "stone_arch_bridge GLB errors: {:?}", rep.errors);
+    let bridge_png = render_to_png(
+        &bridge.mesh,
+        &bridge_pal,
+        &RenderOptions {
+            width: 240,
+            height: 180,
+            show_lattice: true,
+            ..RenderOptions::default()
+        },
+    );
+    assert!(inspect_and_verify_png(&bridge_png).is_ok());
+
+    // 2. Reference-driven Sci-Fi Dropship showcase
+    let (ship, ship_pal, _) =
+        load_and_compile_model(Path::new("examples/models/scifi_dropship.mdl"), None).unwrap();
+    let (ship_glb, ship_stats) = export_glb(&ship.mesh, &ship_pal, "scifi_dropship", None).unwrap();
+    assert_eq!(ship_stats.draw_calls, 2, "scifi_dropship should batch into 2 draws (opaque + canopy glass)");
+    let srep = validate_glb_bytes(&ship_glb).unwrap();
+    assert!(srep.is_ok(), "scifi_dropship GLB errors: {:?}", srep.errors);
+
+    let ref_bytes = std::fs::read("examples/models/scifi_dropship_ref.png").unwrap();
+    let ref_dec = dullahan_artisan::common::png::decode_png(&ref_bytes).unwrap();
+    let ref_img = RefImage {
+        width: ref_dec.width,
+        height: ref_dec.height,
+        rgba: ref_dec.rgba,
+    };
+    let ship_sil = render_to_png(
+        &ship.mesh,
+        &ship_pal,
+        &RenderOptions {
+            width: 240,
+            height: 180,
+            yaw_deg: 40.0,
+            pitch_deg: 12.5,
+            ref_image: Some(ref_img),
+            compare_mode: CompareMode::Silhouette,
+            ..RenderOptions::default()
+        },
+    );
+    assert!(inspect_and_verify_png(&ship_sil).is_ok());
 }

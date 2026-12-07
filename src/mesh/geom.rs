@@ -306,6 +306,12 @@ pub struct ChildNodeMesh {
     pub sockets: Vec<Socket>,
 }
 
+#[derive(Debug, Clone)]
+pub struct LatticeCage {
+    pub res: [usize; 3],
+    pub points: Vec<Vec3>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Mesh {
     pub tris: Vec<Triangle>,
@@ -331,6 +337,8 @@ pub struct Mesh {
     pub has_baked_ao: bool,
     /// Optional explicit vertex pin positions (e.g. `!u:v` on `skin` rings) honored by Catmull-Clark `subdiv=`.
     pub pinned_verts: Vec<Vec3>,
+    /// Evaluated 3D FFD lattice control-point cages recorded for `--lattice` QA overlays.
+    pub lattices: Vec<LatticeCage>,
 }
 
 impl Mesh {
@@ -509,6 +517,7 @@ impl Mesh {
             textures: self.textures.clone(),
             has_baked_ao: self.has_baked_ao,
             pinned_verts: self.pinned_verts.clone(),
+            lattices: self.lattices.clone(),
         };
         fn append_node(node: &ChildNodeMesh, parent: Mat4, out: &mut Mesh) {
             let mat = parent.mul(Mat4::from_trs(node.translation, node.rotation_deg, node.scale));
@@ -808,7 +817,7 @@ impl Mesh {
 
     /// Conforming plane-slice subdivision along `axis_idx` so adjacent faces share exact cut vertices
     /// with zero T-junction cracks when bent or twisted (even on chamfered/beveled meshes).
-    fn subdivide_along_axis(&mut self, axis_idx: usize, min_a: f32, max_a: f32, segments: usize) {
+    pub fn subdivide_along_axis(&mut self, axis_idx: usize, min_a: f32, max_a: f32, segments: usize) {
         if segments <= 1 || (max_a - min_a).abs() < 1e-6 {
             return;
         }
@@ -1163,6 +1172,12 @@ impl Mesh {
         }
         for &pv in &src.pinned_verts {
             self.pinned_verts.push(mat.transform_point(pv));
+        }
+        for lc in &src.lattices {
+            self.lattices.push(LatticeCage {
+                res: lc.res,
+                points: lc.points.iter().map(|&p| mat.transform_point(p)).collect(),
+            });
         }
     }
 }

@@ -357,6 +357,7 @@ pub fn evaluate_pose(
         textures: mesh.textures.clone(),
         has_baked_ao: mesh.has_baked_ao,
         pinned_verts: Vec::new(),
+        lattices: mesh.lattices.clone(),
     };
     for node in &mesh.nodes {
         eval_node_recursive(node, Mat4::IDENTITY, &tracks, t, &mut out, &mut pivots);

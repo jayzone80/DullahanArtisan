@@ -1,0 +1,18 @@
+# Sci-Fi Cargo Dropship Shared PBR Palette (Gradients + Translucent Glass + HDR Cyan Thrusters)
+grid 6x3@16 bg=#1c222c
+
+# Industrial hull armor gradients (smooth top-to-bottom subtle value ramp in 1 draw call!)
+hull_orange     #9c5920>#cc7e32>#df9b4a    0.58>0.46  0.14  -  1.0  span=2
+hull_white      #a8aea9>#ced2ce>#e4e7e4    0.56>0.44  0.08  -  1.0  span=2
+frame_dark      #252b33>#3a424c            0.44>0.36  0.72  -  1.0  span=2
+metal_grey      #5e6670>#8a939c            0.38>0.30  0.80  -  1.0  span=2
+# Glowing HDR cyan plasma thruster nozzle gradient
+thruster_cyan   #0e88c4>#38d8ff>#b8f8ff    0.22       0.00  #12a8e0*2.0>#58e6ff*4.2  1.0  span=2
+
+# Crisp flat accents, recessed intakes, cabin backing, headlights & translucent tinted cockpit glass
+intake_dark     #151920    0.72  0.40  -
+seam_dark       #1c222b    0.60  0.50  -
+cabin_dark      #141a22    0.75  0.10  -
+glass_canopy    #283644cc  0.08  0.14  -
+headlight_glow  #eef8ff    0.15  0.00  #dcf4ff*3.8
+sensor_lens     #1b242e    0.12  0.25  -

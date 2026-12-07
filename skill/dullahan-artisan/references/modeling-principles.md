@@ -11,6 +11,7 @@ Because palette-atlas art uses flat-cell UVs with no painted textures, **value c
 - **Separate roughness and metallic cleanly**: matte organic/stone surfaces (`r=0.82–0.92`, `m=0`), painted/lacquered parts (`r=0.50–0.70`, `m=0–0.1`), bare metals (`r=0.22–0.42`, `m=0.88–0.98`), glass (`#RRGGBBAA` with `r=0.06–0.14`), and focal lights via the emissive column.
 
 ## 2. Silhouette, Depth & Primitive Selection
+- **Work Primary → Secondary → Tertiary**: nail the overall silhouette and main massing volumes first (with true slopes, tapers, wedges, and curves — *question every axis-aligned box*) before layering secondary panels/recesses and tertiary trim/fasteners. Leave calm rest areas between detailed zones.
 - **Anchor key dimensions with `$vars` first**: define ground `Y=0`, base height, overall width/depth, and repeating spacing as `$var` constants at the top of `.mdl` so resizing never creates floating or misaligned sub-parts.
 - **Break flat planes with proud structural depth**: instead of a single flat slab, layer recessed cores with proud border trim, corner posts, panel seams, fasteners, or surface relief offset outward by `0.015–0.05` units.
 - **Catch PBR edge light with chamfers (`bev=`)**: even a subtle 1-segment bevel on `box`, `pri`, and `cyl` turns dull 90° edges into crisp specular rim highlights.
@@ -20,16 +21,16 @@ Because palette-atlas art uses flat-cell UVs with no painted textures, **value c
   - `sdf` / `meta` (Surface-Nets metaballs): seamless organic creatures, animals, characters, roots, and smooth sculpted forms using `sph`, `ell`, and point-to-point tapered `cap <a_xyz> <b_xyz> <r0,r1>` with smooth `k=` blending, `sub` eye/ear hollows, and `paint` volumes for organic fur/skin markings without Z-fighting.
   - `lat` (Y-revolve): turned round forms (barrels, bottles, wheels/tires with `cap=0` for recessed rims, domes, columns).
   - `lof` + tapered `cap` (+ `sm=1`): organic bodies, limbs, curved tails, draped forms, and smooth tapered silhouettes; use sticky per-section color transitions for clean markings.
-  - `tub` / `bend=` / `twist=`: pipes, handles, guard bars, branches, arches, and curved structural parts.
+  - `tub` / `bend=` / `twist=` / `lattice`: pipes, handles, guard bars, branches, arches, curved structural parts, and 3D FFD B-spline sculpting (`lattice ... end` with `divs=` or `subdiv=` for smooth curvature without faceting).
   - `ter` + `ico` (`jit=`, `mats=`): rugged terrain pads, mounded bulk surfaces, rocks, and natural clusters.
 - **Factor repeating assemblies**: put multi-part sub-assemblies (wheels, windows, modular tiles, fasteners) inside `def ... end` and instantiate with `use`, `rep=`, `rad=`, `m=x|z|xz`, and `ov=` color overrides.
 - **Use translucent glass intentionally**: because translucent triangles do not cast opaque shadows, place simplified interior shapes behind `#RRGGBBAA` glass panes and seal internal cavities (e.g., wheelhouse liners, inner walls) so gaps never expose background light or interior parts from side angles.
 
-## 3. Visual QA Checklist (Always Inspect `--turn` + `--focus`)
-1. **No gaps or unintended see-through**: verify side/low angles so glass panes tuck solidly into frames and cutouts have solid backing liners.
-2. **Grounding & contact**: check every joint and ground contact at `Y=0` (use `--focus <id>` for small attachments like handles, brackets, and mounts).
-3. **No Z-fighting or buried accents**: offset layered surfaces along their normal by at least `0.015` units; avoid capping hollow rings (`cap=0`) when inner recessed detail must stay visible.
-4. **No open single-sided holes**: backface culling is always active; pair any open shell with solid rim volume or backing.
+## 3. Visual QA Checklist (Always Inspect `--turn`, `--mode`, `--focus`)
+1. **Reference & silhouette verification**: when matching a reference PNG, lock a camera with `--ref ref.png --compare silhouette --save-camera ref_cam`, verify primary silhouette alignment before adding tertiary detail, and check `--mode silhouette` for clean readability.
+2. **Shading & winding verification**: inspect smooth/beveled assets with **`--mode matcap`** (exposes normal ripples, flat-panel gradients, and mirror seams immediately) and **`--mode orientation`** (paints any inverted backface bright red).
+3. **Interior & attachment inspection**: use `--only @id` / `--hide @id` to peel away outer shells and `--focus @id` to inspect small joints, handles, brackets, and ground contact at `Y=0`.
+4. **No Z-fighting or buried accents**: offset layered surfaces along their normal by at least `0.015` units; avoid capping hollow rings (`cap=0`) when inner recessed detail must stay visible.
 5. **Verify orientation & handedness**: positive rotations follow the right-hand rule around `+X`, `+Y`, `+Z`; check directional details (handles, asymmetric stances, driver-side layouts) across all 4 turntable views.
 
 ---

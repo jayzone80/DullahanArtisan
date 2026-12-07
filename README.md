@@ -49,6 +49,24 @@ Every showcase pack below compiles from plaintext `.mdl` + `.pal` into validated
 | ![Modular Dungeon Kit](docs/showcase/modular_dungeon_kit.png) | ![Shotgun and Medkit Props](docs/showcase/props_shotgun_medkit.png) |
 | [`modular_dungeon_kit.mdl`](examples/models/modular_dungeon_kit.mdl) | [`props_shotgun_medkit.mdl`](examples/models/props_shotgun_medkit.mdl) |
 
+### 3D FFD Lattice Sculpting & Reference-Driven Modeling QA
+Sculpt straight, modular assemblies into organic curves using 3D clamped cubic B-spline `lattice` cages (inspectable via `--lattice`), and match concept-art proportions directly inside the compiler with `--ref`, `--compare side-by-side|silhouette|overlay`, saved `--camera` presets, `--only`/`--hide` filters, and `--mode matcap|orientation|normals|silhouette`:
+
+| Arched Stone Bridge (Authored Flat → `5×3×3` B-Spline `lattice` + Box-UV Mossy Stone) | Deformed FFD Lattice Cage Overlay (`--lattice`) |
+| :---: | :---: |
+| ![Arched Stone Bridge](docs/showcase/stone_bridge_shaded.png) | ![Arched Stone Bridge Lattice Cage](docs/showcase/stone_bridge_lattice.png) |
+| [`stone_arch_bridge.mdl`](examples/models/stone_arch_bridge.mdl) + [`stylized_garden_palette.pal`](examples/stylized_garden_palette.pal) | Golden control-point cage visualizes the exact B-spline arch & approach flare |
+
+| Reference vs. Compiled 3D Dropship (`--ref` + `--compare side-by-side`) |
+| :---: |
+| ![Sci-Fi Dropship Reference Comparison](docs/showcase/scifi_dropship_compare.png) |
+| [`scifi_dropship.mdl`](examples/models/scifi_dropship.mdl) + [`scifi_dropship_palette.pal`](examples/scifi_dropship_palette.pal) + [`scifi_dropship_ref.png`](examples/models/scifi_dropship_ref.png) |
+
+| Silhouette Alignment Overlay (`--compare silhouette --camera hero_ref`) | Clay Surface Inspection (`--mode matcap --camera hero_ref`) |
+| :---: | :---: |
+| ![Sci-Fi Dropship Silhouette Match](docs/showcase/scifi_dropship_silhouette.png) | ![Sci-Fi Dropship Matcap](docs/showcase/scifi_dropship_matcap.png) |
+| Magenta outline traces live 3D silhouette over the concept reference | Clay matcap verifies crisp bevels, hard-surface facets & mirror symmetry |
+
 ### Skeletal Rigging, IK, Keyframe Animation & Blend Shapes (`.mdl` → animated `.glb`)
 Author full humanoid or mechanical rigs with automatic smooth + rigid skinning, compile-time 2-bone analytical & FABRIK IK, glTF 2.0 morph targets, and animation frame events — verified with X-ray rig overlays, 4-view motion arcs, and filmstrips:
 
@@ -130,7 +148,7 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 - **Primitives & Curves**: `box`, `cyl`, `cap`, `wdg`, `pyr`, `ico` (with watertight jitter & multi-swatch variation), `tor`, `lat`, `tub`, `lof`, `ter`, `tri`/`quad`, and curved double-sided `rib` foliage — with Catmull-Rom, Chaikin, and Cubic Bézier spline interpolation (`curve=`) and `!` sharp-corner pins.
 - **Advanced Surfaces**: 2D prisms (`pri`) with interior or open-edge `hole` cutouts & multi-segment bevels (`bseg=1..4`), arbitrary cross-section `sweep` along 3D Bishop-frame paths, multi-station `skin ... end` lofts with per-strip material `band`s & half-body symmetry, watertight beveled 3D convex `hull`s, and native Catmull-Clark `subdiv=1..3` preserving sharp material/angle `crease`s.
 - **Booleans & Organic Sculpting**: Exact BSP `csg` booleans (`add`/`sub`/`int`) with automatic post-CSG coplanar face merging, and Surface-Nets `sdf`/`meta` metaballs with smooth blending (`k=`) and geometry-preserving `paint` volumes.
-- **Deformers & Modularity**: Universal `shear=`, `taper=`, `bend=`, and `twist=`; parameterized `def`/`use` macros (`def arch w=2 h=3 mat=stone`), shared `.mdl` kits (`inc`/`use`), mirroring (`m=x|y|z|xz`), linear/radial/arc-length curve instancing (`rep=`, `rad=`, `crep=`), and CLI colorway swaps (`--ov old:new`).
+- **Deformers & Modularity**: Universal `shear=`, `taper=`, `bend=`, and `twist=`; 3D FFD **`lattice`** blocks (clamped cubic B-spline & linear control-point sculpting); parameterized `def`/`use` macros (`def arch w=2 h=3 mat=stone`), shared `.mdl` kits (`inc`/`use`), mirroring (`m=x|y|z|xz`), linear/radial/arc-length curve instancing (`rep=`, `rad=`, `crep=`), and CLI colorway swaps (`--ov old:new`).
 - **SVG-to-3D Decals**: Mount `.svg` vector graphics directly onto flat or bent 3D quads (`decal` / `svg`) or as named `tex` materials, with optional transparency (`blend`/`mask`) and HDR emissive strength.
 
 ### Materials, Baking & Engine Integration (`.pal` → `.glb`/`.gltf`)
@@ -160,7 +178,7 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 - **Validated Rasterizer**: Supports shapes, full `<path>` (arcs/Béziers), transforms, linear/radial gradients, `<clipPath>`, `<use>`, and blur/drop-shadow filters — with 4-subscanline AA and GPU transparent edge alpha-bleed (`--bleed 1`).
 
 ### Built-in Visual & Acoustic QA
-- **3D & Animation**: Multi-threaded 2×2 SSAA PBR software renderer with backface culling, PCF shadows, `--turn` 4-view HUD turnarounds, `--focus <id>`, `--bones`, `--sockets`, `--colliders`, `--paths`, `--anim-sheet`, `--morph`, and strict GLB/glTF validation.
+- **3D & Animation**: Multi-threaded 2×2 SSAA PBR software renderer with backface culling, PCF shadows, `--turn` 4-view HUD turnarounds, `--focus <id>`, `--only`/`--hide` part visibility filters, diagnostic display modes (`--mode matcap|orientation|normals|silhouette`), `--ref` reference image comparison (`--compare side-by-side|overlay|silhouette`) with `--save-camera`/`--camera` presets, `--lattice` FFD cage overlay, `--bones`, `--sockets`, `--colliders`, `--paths`, `--anim-sheet`, `--morph`, and strict GLB/glTF validation.
 - **Textures, Terrain, Audio & SVG**: 2×2 tiled PBR & 3D sphere/pillar QA sheets, 2×2 terrain erosion diagnostics, 5-panel audio spectrograms + loop-seam telemetry, and SVG checkerboard/grid/`--9slice` previews.
 
 ---
@@ -221,6 +239,8 @@ artisan mesh examples/models/fox_on_stones.mdl -o out/fox_on_stones.glb --render
 artisan mesh examples/models/workbench_tools.mdl -o out/workbench_tools.glb --ov red_paint:slate_blue --render out/workbench_blue.png
 artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --lod 0.5,0.25 --render out/cyberpunk_street.png --sockets --yaw 32 --pitch 24 --bg 141826
 artisan mesh examples/models/dungeon_bay_trim.mdl -o out/dungeon_bay_trim.glb --bake-ao --render out/dungeon_bay_trim.png --size 880x640 --yaw -22 --pitch 22 --bg 1a1f2b
+artisan mesh examples/models/stone_arch_bridge.mdl -o out/stone_arch_bridge.glb --render out/stone_bridge_lattice.png --lattice --yaw 28 --pitch 20
+artisan mesh examples/models/scifi_dropship.mdl -o out/scifi_dropship.glb --camera hero_ref --ref examples/models/scifi_dropship_ref.png --compare side-by-side --render out/dropship_compare.png
 artisan mesh examples/models/props_shotgun_medkit.mdl --focus medkit --render out/medkit_zoom.png
 
 # Compile rigged & animated .mdl (skeleton + IK + blend shapes) -> .glb + X-ray rig, motion paths & filmstrip QA

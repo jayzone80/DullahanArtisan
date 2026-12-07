@@ -11,8 +11,13 @@ use crate::mesh::curves::{
     eval_curve_2d, eval_curve_3d, eval_stations_3d, sample_curve_frames_arc_length, CurveMode,
     CurveStation,
 };
-use crate::mesh::geom::{ChildNodeMesh, ColliderMesh, Mesh, Socket, TexAlphaMode, TexMaterial};
+use crate::mesh::geom::{
+    ChildNodeMesh, ColliderMesh, LatticeCage, Mesh, Socket, TexAlphaMode, TexMaterial,
+};
 use crate::mesh::hull::build_convex_hull;
+use crate::mesh::lattice::{
+    parse_lattice_sel, Lattice, LatticeEdit, LatticeInterp, LatticePivot,
+};
 use crate::mesh::morph::{build_morph_target, MorphKeyframe, MorphOp};
 use crate::mesh::palette::{Palette, ResolvedMat};
 use crate::mesh::primitives::{
@@ -359,7 +364,7 @@ fn load_mdl_kit_recursive(
         } else if matches!(
             op.as_str(),
             "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape"
-                | "csg" | "sdf" | "meta" | "skin" | "hull"
+                | "csg" | "sdf" | "meta" | "skin" | "hull" | "lattice" | "ffd"
         ) || is_pri_block_start(&raw_lines, i)
         {
             // Skip any top-level preview blocks inside a kit file
@@ -479,6 +484,7 @@ pub fn compile_model_with_dir(
         } else if matches!(
             op.as_str(),
             "grp" | "col" | "node" | "anim" | "action" | "csg" | "sdf" | "meta" | "skin" | "hull"
+                | "lattice" | "ffd"
         ) || is_pri_block_start(&raw_lines, i)
         {
             // Keep entire top-level block intact (preserving nested `$var` lines & `skin` `band` lines!)
@@ -1769,6 +1775,199 @@ impl<'a> EvalCtx<'a> {
                     }
                 }
                 self.part_count += 1;
+                i = next_i;
+                continue;
+            }
+
+            if op == "lattice" || op == "ffd" {
+                let (body, next_i) = collect_block(lines, i + 1, lineno, &op)?;
+                let (tag, pos, grp_mat, flags) =
+                    self.parse_grp_header(&line.tokens[1..], lineno)?;
+                let child_mat = grp_mat.as_deref().or(inherited_mat);
+                let res = match flags.extras.get("res") {
+                    Some(s) => {
+                        let v = self.parse_f32_list(s, lineno)?;
+                        match v.as_slice() {
+                            [u] => {
+                                let n = u.round().clamp(2.0, 16.0) as usize;
+                                [n, n, n]
+                            }
+                            [a, b, c] => [
+                                a.round().clamp(2.0, 16.0) as usize,
+                                b.round().clamp(2.0, 16.0) as usize,
+                                c.round().clamp(2.0, 16.0) as usize,
+                            ],
+                            _ => return Err(format!("line {lineno}: lattice res expects N or nu,nv,nw")),
+                        }
+                    }
+                    None => [3, 3, 3],
+                };
+                let interp = match flags.extras.get("interp") {
+                    Some(s) => LatticeInterp::parse(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                    None => LatticeInterp::BSpline,
+                };
+                let pad = self.opt_f32(&flags, "pad", 0.0, lineno)?.max(0.0);
+
+                // Separate control-point edits (`move`, `scale`, `rot`, `align`) from child geometry lines
+                let mut edits: Vec<LatticeEdit> = Vec::new();
+                let mut geom_lines: Vec<RawLine> = Vec::new();
+                let mut bidx = 0usize;
+                while bidx < body.len() {
+                    let bl = &body[bidx];
+                    let blno = bl.lineno;
+                    let bop = bl.tokens[0].to_ascii_lowercase();
+                    if matches!(bop.as_str(), "move" | "shift" | "scale" | "rot" | "rotate" | "align" | "flatten") {
+                        if bl.tokens.len() < 3 {
+                            return Err(format!(
+                                "line {blno}: lattice '{bop}' requires <[u,v,w]> <args>"
+                            ));
+                        }
+                        let sel = parse_lattice_sel(&bl.tokens[1])
+                            .map_err(|e| format!("line {blno}: {e}"))?;
+                        let mut pivot = LatticePivot::Center;
+                        for tok in &bl.tokens[3..] {
+                            if let Some((k, v)) = tok.split_once('=') {
+                                if matches!(k.to_ascii_lowercase().as_str(), "pivot" | "p" | "at") {
+                                    pivot = match v.to_ascii_lowercase().as_str() {
+                                        "center" | "c" => LatticePivot::Center,
+                                        "origin" | "o" => LatticePivot::Origin,
+                                        _ => LatticePivot::Point(self.parse_vec3(v, blno)?),
+                                    };
+                                }
+                            }
+                        }
+                        match bop.as_str() {
+                            "move" | "shift" => {
+                                let delta = self.parse_vec3(&bl.tokens[2], blno)?;
+                                edits.push(LatticeEdit::Move { sel, delta });
+                            }
+                            "scale" => {
+                                let factor = self.parse_vec3_or_scalar(&bl.tokens[2], blno)?;
+                                edits.push(LatticeEdit::Scale { sel, factor, pivot });
+                            }
+                            "rot" | "rotate" => {
+                                let rot_deg = self.parse_vec3(&bl.tokens[2], blno)?;
+                                edits.push(LatticeEdit::Rotate { sel, rot_deg, pivot });
+                            }
+                            "align" | "flatten" => {
+                                let (ax_s, val_s) = bl.tokens[2].split_once('=').ok_or_else(|| {
+                                    format!("line {blno}: lattice align expects x=V | y=V | z=V")
+                                })?;
+                                let axis = ax_s.trim().chars().next().unwrap_or('y').to_ascii_lowercase();
+                                let value = self.env.eval_f32(val_s.trim()).map_err(|e| format!("line {blno}: {e}"))?;
+                                edits.push(LatticeEdit::Align { sel, axis, value });
+                            }
+                            _ => {}
+                        }
+                        bidx += 1;
+                    } else if bop.starts_with('$') && geom_lines.is_empty() {
+                        parse_var_line(&bl.tokens, &mut self.env, blno)?;
+                        bidx += 1;
+                    } else {
+                        geom_lines.push(bl.clone());
+                        bidx += 1;
+                    }
+                }
+
+                if let Some(target_spec) = flags.extras.get("target") {
+                    // Target mode: deform already-emitted triangles in `out` matching `target=@tag[,@tag2]|all`
+                    let target_all = target_spec.eq_ignore_ascii_case("all") || target_spec == "*";
+                    let tag_ids: Option<Vec<u16>> = if target_all {
+                        None
+                    } else {
+                        let mut ids = Vec::new();
+                        for part in target_spec.split(',') {
+                            let name = part.trim().strip_prefix('@').unwrap_or(part.trim());
+                            if let Some(pos_id) = out
+                                .tag_names
+                                .iter()
+                                .position(|n| n.eq_ignore_ascii_case(name))
+                            {
+                                ids.push(pos_id as u16);
+                            }
+                        }
+                        Some(ids)
+                    };
+                    let mut bb = Aabb::empty();
+                    for t in &out.tris {
+                        let matched = match &tag_ids {
+                            None => true,
+                            Some(ids) => t.part_tag.map(|id| ids.contains(&id)).unwrap_or(false),
+                        };
+                        if matched {
+                            bb.expand(t.a);
+                            bb.expand(t.b);
+                            bb.expand(t.c);
+                        }
+                    }
+                    if bb.is_valid() {
+                        let mut lat = Lattice::from_aabb(res, interp, bb, pad)
+                            .map_err(|e| format!("line {lineno}: {e}"))?;
+                        lat.apply_edits(&edits)
+                            .map_err(|e| format!("line {lineno}: {e}"))?;
+                        lat.deform_mesh(&mut out, tag_ids.as_deref(), flags.smooth);
+                        out.lattices.push(LatticeCage {
+                            res: lat.res,
+                            points: lat.deformed_points,
+                        });
+                    }
+                } else {
+                    // Wrapper mode: evaluate nested geometry, fit lattice bounds, deform, and emit
+                    let mut child_mesh = self.eval_lines(&geom_lines, child_mat, overrides, depth + 1)?;
+                    if let Some(divs_s) = flags.extras.get("divs") {
+                        let dv = self.parse_f32_list(divs_s, lineno)?;
+                        let bb0 = child_mesh.compute_bounds();
+                        if bb0.is_valid() {
+                            let (dx, dy, dz) = match dv.as_slice() {
+                                [n] => {
+                                    let k = n.round().clamp(1.0, 24.0) as usize;
+                                    (k, k, k)
+                                }
+                                [a, b, c] => (
+                                    a.round().clamp(1.0, 24.0) as usize,
+                                    b.round().clamp(1.0, 24.0) as usize,
+                                    c.round().clamp(1.0, 24.0) as usize,
+                                ),
+                                _ => (1, 1, 1),
+                            };
+                            if dx > 1 { child_mesh.subdivide_along_axis(0, bb0.min.x, bb0.max.x, dx); }
+                            if dy > 1 { child_mesh.subdivide_along_axis(1, bb0.min.y, bb0.max.y, dy); }
+                            if dz > 1 { child_mesh.subdivide_along_axis(2, bb0.min.z, bb0.max.z, dz); }
+                        }
+                    }
+                    let bb = child_mesh.compute_bounds();
+                    if bb.is_valid() {
+                        let mut lat = Lattice::from_aabb(res, interp, bb, pad)
+                            .map_err(|e| format!("line {lineno}: {e}"))?;
+                        lat.apply_edits(&edits)
+                            .map_err(|e| format!("line {lineno}: {e}"))?;
+                        lat.deform_mesh(&mut child_mesh, None, flags.smooth);
+                        child_mesh.lattices.push(LatticeCage {
+                            res: lat.res,
+                            points: lat.deformed_points,
+                        });
+                    }
+                    if let Some(gspec) = flags.grad {
+                        apply_grad_to_mesh(&mut child_mesh, self.palette, Some(gspec), false);
+                    }
+                    let emit_start = out.tris.len();
+                    finalize_and_emit(
+                        &mut out,
+                        child_mesh,
+                        pos,
+                        Anchor::Origin,
+                        &flags,
+                        tag.as_deref(),
+                        self.bones,
+                        self.bone_map,
+                        lineno,
+                    )?;
+                    if let Some(bspec) = flags.box_uv {
+                        if bspec.space == BoxUvSpace::World {
+                            apply_box_uvs_slice(&mut out.tris[emit_start..], self.textures, None, bspec, &flags, &self.env, lineno)?;
+                        }
+                    }
+                }
                 i = next_i;
                 continue;
             }
@@ -4726,7 +4925,7 @@ fn collect_block(
         if matches!(
             op.as_str(),
             "def" | "grp" | "col" | "node" | "anim" | "action" | "skel" | "rig" | "morph" | "shape"
-                | "csg" | "sdf" | "meta" | "skin" | "hull"
+                | "csg" | "sdf" | "meta" | "skin" | "hull" | "lattice" | "ffd"
         ) || is_pri_block_start(lines, i)
         {
             depth += 1;

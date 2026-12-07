@@ -5,6 +5,57 @@ use crate::mesh::anim::{compute_action_bounds, evaluate_pose, AnimAction};
 use crate::mesh::geom::{Mesh, TexAlphaMode, Triangle};
 use crate::mesh::palette::Palette;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderMode {
+    Shaded,
+    Matcap,
+    Orientation,
+    Normals,
+    Silhouette,
+}
+
+impl RenderMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "shaded" | "pbr" => Ok(Self::Shaded),
+            "matcap" | "studio" => Ok(Self::Matcap),
+            "orientation" | "backface" | "winding" => Ok(Self::Orientation),
+            "normals" | "normal" => Ok(Self::Normals),
+            "silhouette" | "sil" => Ok(Self::Silhouette),
+            other => Err(format!(
+                "unknown --mode '{other}' (valid: shaded, matcap, orientation, normals, silhouette)"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareMode {
+    SideBySide,
+    Overlay,
+    Silhouette,
+}
+
+impl CompareMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "side-by-side" | "side_by_side" | "sbs" => Ok(Self::SideBySide),
+            "overlay" => Ok(Self::Overlay),
+            "silhouette" | "sil" => Ok(Self::Silhouette),
+            other => Err(format!(
+                "unknown --compare '{other}' (valid: side-by-side, overlay, silhouette)"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RefImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
     pub width: u32,
@@ -14,13 +65,23 @@ pub struct RenderOptions {
     pub fov_deg: f32,
     pub fill: f32,
     pub ortho: bool,
+    pub target: Option<Vec3>,
+    pub distance: Option<f32>,
+    pub offset: [f32; 2],
+    pub mode: RenderMode,
     pub wireframe: bool,
     pub show_colliders: bool,
     pub show_bones: bool,
     pub show_sockets: bool,
+    pub show_lattice: bool,
     pub hud: bool,
     pub bg: [u8; 4],
     pub focus_bounds: Option<Aabb>,
+    pub only_parts: Vec<String>,
+    pub hide_parts: Vec<String>,
+    pub ref_image: Option<RefImage>,
+    pub compare_mode: CompareMode,
+    pub overlay_opacity: f32,
     pub label: Option<String>,
 }
 
@@ -34,13 +95,23 @@ impl Default for RenderOptions {
             fov_deg: 35.0,
             fill: 0.88,
             ortho: false,
+            target: None,
+            distance: None,
+            offset: [0.0, 0.0],
+            mode: RenderMode::Shaded,
             wireframe: false,
             show_colliders: false,
             show_bones: false,
             show_sockets: false,
+            show_lattice: false,
             hud: false,
             bg: [212, 221, 232, 255],
             focus_bounds: None,
+            only_parts: Vec::new(),
+            hide_parts: Vec::new(),
+            ref_image: None,
+            compare_mode: CompareMode::SideBySide,
+            overlay_opacity: 0.55,
             label: None,
         }
     }
@@ -123,12 +194,56 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
     }
 
     let bb = opts.focus_bounds.unwrap_or_else(|| mesh.compute_bounds());
-    let center = if bb.is_valid() { bb.center() } else { Vec3::ZERO };
+    let center = opts
+        .target
+        .unwrap_or_else(|| if bb.is_valid() { bb.center() } else { Vec3::ZERO });
     let radius = if bb.is_valid() {
         (bb.size().len() * 0.5).max(0.05)
     } else {
         1.0
     };
+
+    // Explicit manual distance override (used for exact reference camera matching & saved cameras)
+    if let Some(dist) = opts.distance {
+        let d = dist.max(0.05);
+        let tan_half_y = (opts.fov_deg.clamp(10.0, 120.0).to_radians() * 0.5).tan();
+        let tan_half_x = tan_half_y * aspect;
+        if opts.ortho {
+            let half_y = d * tan_half_y;
+            let half_x = half_y * aspect;
+            let ox = -opts.offset[0] * half_x;
+            let oy = -opts.offset[1] * half_y;
+            let cam_pos = center + right * ox + up * oy - forward * (d.max(radius * 3.0));
+            return Camera {
+                pos: cam_pos,
+                right,
+                up,
+                forward,
+                ortho: true,
+                tan_half_y: 1.0,
+                tan_half_x: aspect,
+                ortho_half_x: half_x,
+                ortho_half_y: half_y,
+                near: -1e6,
+            };
+        } else {
+            let ox = -opts.offset[0] * d * tan_half_x;
+            let oy = -opts.offset[1] * d * tan_half_y;
+            let cam_pos = center + right * ox + up * oy - forward * d;
+            return Camera {
+                pos: cam_pos,
+                right,
+                up,
+                forward,
+                ortho: false,
+                tan_half_y,
+                tan_half_x,
+                ortho_half_x: 1.0,
+                ortho_half_y: 1.0,
+                near: 0.01,
+            };
+        }
+    }
 
     // Project framing points relative to center into camera basis
     let local: Vec<Vec3> = pts
@@ -156,7 +271,10 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
         let span_y = (max_y - min_y).max(0.05);
         let half_y = (span_y * 0.5 / fill).max(span_x * 0.5 / (fill * aspect));
         let half_x = half_y * aspect;
-        let cam_pos = center + right * cx + up * cy - forward * (radius * 4.0);
+        let cam_pos = center
+            + right * (cx - opts.offset[0] * half_x)
+            + up * (cy - opts.offset[1] * half_y)
+            - forward * (radius * 4.0);
         return Camera {
             pos: cam_pos,
             right,
@@ -225,7 +343,10 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
         oy += 0.5 * (min_ny + max_ny) * avg_z * tan_half_y;
     }
 
-    let cam_pos = center + right * ox + up * oy - forward * d;
+    let cam_pos = center
+        + right * (ox - opts.offset[0] * d * tan_half_x)
+        + up * (oy - opts.offset[1] * d * tan_half_y)
+        - forward * d;
     Camera {
         pos: cam_pos,
         right,
@@ -490,8 +611,110 @@ fn shade_pbr(
     ([tone(color.x), tone(color.y), tone(color.z)], alpha)
 }
 
+/// Procedural glossy studio reflective matcap (exposes smooth-normal pinching, ripples & mirror seams starkly).
+#[inline]
+fn shade_matcap_mode(world_n: Vec3, cam: &Camera) -> [f32; 3] {
+    let wn = world_n.normalized();
+    let nx = wn.dot(cam.right);
+    let ny = wn.dot(cam.up);
+    let nz = -wn.dot(cam.forward);
+    let horizon = (-((ny * 5.5) * (ny * 5.5))).exp();
+    let top_box = (-((nx - 0.25) * 3.5).powi(2) - ((ny - 0.55) * 3.5).powi(2)).exp() * 0.95;
+    let left_strip = (-((nx + 0.62) * 5.0).powi(2) - (ny * 1.4).powi(2)).exp() * 0.55;
+    let fresnel = (1.0 - nz.max(0.0)).powf(2.4);
+    let r = (0.20 + 0.16 * (ny * 0.5 + 0.5) + 0.25 * horizon + 0.65 * top_box + 0.20 * left_strip + 0.18 * fresnel).clamp(0.0, 1.0);
+    let g = (0.21 + 0.17 * (ny * 0.5 + 0.5) + 0.26 * horizon + 0.66 * top_box + 0.24 * left_strip + 0.20 * fresnel).clamp(0.0, 1.0);
+    let b = (0.25 + 0.18 * (ny * 0.5 + 0.5) + 0.28 * horizon + 0.68 * top_box + 0.30 * left_strip + 0.26 * fresnel).clamp(0.0, 1.0);
+    [linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b)]
+}
+
+#[inline]
+fn shade_orientation_mode(world_n: Vec3, is_back: bool, key_dir: Vec3) -> [f32; 3] {
+    if is_back {
+        [0.92, 0.13, 0.13]
+    } else {
+        let ndl = world_n.normalized().dot(key_dir).max(0.0);
+        let g = (0.43 + 0.43 * ndl).clamp(0.0, 1.0);
+        [g * 0.5 + 0.18, g * 0.5 + 0.26, g]
+    }
+}
+
+#[inline]
+fn shade_normals_mode(world_n: Vec3) -> [f32; 3] {
+    let n = world_n.normalized();
+    [
+        (n.x * 0.5 + 0.5).clamp(0.0, 1.0),
+        (n.y * 0.5 + 0.5).clamp(0.0, 1.0),
+        (n.z * 0.5 + 0.5).clamp(0.0, 1.0),
+    ]
+}
+
+/// Filter triangles by `--only` / `--hide` part tags (matching `@part` tag names).
+pub fn filter_mesh_by_tags(mesh: &Mesh, only: &[String], hide: &[String]) -> Mesh {
+    if only.is_empty() && hide.is_empty() {
+        return mesh.clone();
+    }
+    let only_lc: Vec<String> = only
+        .iter()
+        .map(|s| s.trim().strip_prefix('@').unwrap_or(s.trim()).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let hide_lc: Vec<String> = hide
+        .iter()
+        .map(|s| s.trim().strip_prefix('@').unwrap_or(s.trim()).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let keep_tag = |tag_id: Option<u16>| -> bool {
+        let name = tag_id
+            .and_then(|id| mesh.tag_names.get(id as usize))
+            .map(|s| s.to_ascii_lowercase());
+        if !only_lc.is_empty() {
+            match &name {
+                Some(n) if only_lc.iter().any(|o| o == n) => {}
+                _ => return false,
+            }
+        }
+        if !hide_lc.is_empty() {
+            if let Some(n) = &name {
+                if hide_lc.iter().any(|h| h == n) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    let mut out = mesh.clone();
+    out.tris = mesh
+        .tris
+        .iter()
+        .copied()
+        .filter(|t| keep_tag(t.part_tag))
+        .collect();
+    out
+}
+
 /// Render a single view of `mesh` into a raw RGBA `Canvas`.
 pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Canvas {
+    let (canvas, fg_mask) = render_view_canvas_with_mask(mesh, palette, opts);
+    if let Some(ref ref_img) = opts.ref_image {
+        apply_reference_compare(
+            &canvas,
+            &fg_mask,
+            ref_img,
+            opts.compare_mode,
+            opts.overlay_opacity,
+        )
+    } else {
+        canvas
+    }
+}
+
+/// Render a single view of `mesh` returning `(canvas, fg_mask)` where `fg_mask[y*w+x]` is true on model pixels.
+fn render_view_canvas_with_mask(
+    mesh: &Mesh,
+    palette: &Palette,
+    opts: &RenderOptions,
+) -> (Canvas, Vec<bool>) {
     let w = opts.width.max(32) as usize;
     let h = opts.height.max(32) as usize;
     let ss = 2usize; // 2x2 SSAA
@@ -502,21 +725,40 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
     // Key light positioned front-upper-right relative to camera orbit so every turntable face is well-lit
     let key_dir = (cam.right * 0.55 + cam.up * 0.72 - cam.forward * 0.42).normalized();
     let fill_dir = (-cam.right * 0.7 + cam.up * 0.25 - cam.forward * 0.4).normalized();
-    let shadow = ShadowMap::build(mesh, key_dir, 1024);
+    let shadow = if opts.mode == RenderMode::Shaded {
+        ShadowMap::build(mesh, key_dir, 1024)
+    } else {
+        ShadowMap {
+            size: 1,
+            depth: vec![f32::INFINITY],
+            origin: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            dir: Vec3::Z,
+            half_extent: 1.0,
+        }
+    };
 
-    // Clean studio gradient background
+    // Clean studio gradient background (or pure white for Silhouette mode)
     let mut color_buf = vec![0.0f32; sw * sh * 3];
     let mut depth_buf = vec![f32::INFINITY; sw * sh];
-    let bg_top = [
-        (opts.bg[0] as f32 / 255.0 * 1.04).min(1.0),
-        (opts.bg[1] as f32 / 255.0 * 1.04).min(1.0),
-        (opts.bg[2] as f32 / 255.0 * 1.04).min(1.0),
-    ];
-    let bg_bot = [
-        opts.bg[0] as f32 / 255.0 * 0.92,
-        opts.bg[1] as f32 / 255.0 * 0.92,
-        opts.bg[2] as f32 / 255.0 * 0.92,
-    ];
+    let mut hit_buf = vec![false; sw * sh];
+    let (bg_top, bg_bot) = if opts.mode == RenderMode::Silhouette {
+        ([1.0f32, 1.0, 1.0], [1.0f32, 1.0, 1.0])
+    } else {
+        (
+            [
+                (opts.bg[0] as f32 / 255.0 * 1.04).min(1.0),
+                (opts.bg[1] as f32 / 255.0 * 1.04).min(1.0),
+                (opts.bg[2] as f32 / 255.0 * 1.04).min(1.0),
+            ],
+            [
+                opts.bg[0] as f32 / 255.0 * 0.92,
+                opts.bg[1] as f32 / 255.0 * 0.92,
+                opts.bg[2] as f32 / 255.0 * 0.92,
+            ],
+        )
+    };
     for y in 0..sh {
         let t = y as f32 / (sh - 1).max(1) as f32;
         let r = bg_top[0] + (bg_bot[0] - bg_top[0]) * t;
@@ -530,8 +772,8 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
         }
     }
 
-    // Optional subtle ground grid on Y = 0 when HUD is enabled
-    if opts.hud {
+    // Optional subtle ground grid on Y = 0 when HUD is enabled (skipped in Silhouette mode)
+    if opts.hud && opts.mode != RenderMode::Silhouette {
         draw_ground_grid(&mut color_buf, &mut depth_buf, sw, sh, &cam, mesh);
     }
 
@@ -547,12 +789,15 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
         max_y: usize,
         inv_area: f32,
         avg_z: f32,
+        is_back: bool,
     }
 
     let sw_f = sw as f32;
     let sh_f = sh as f32;
     let mut opaque_tris: Vec<ProjTri<'_>> = Vec::new();
     let mut blend_tris: Vec<ProjTri<'_>> = Vec::new();
+    let allow_backfaces = opts.mode == RenderMode::Orientation;
+    let mode = opts.mode;
 
     for tri in &mesh.tris {
         let (Some(s0), Some(s1), Some(s2)) = (
@@ -564,7 +809,12 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
         };
         // edge_fn computes (p-a)x(b-a); in screen-Y-down coords, outward CCW triangles have area > 0.
         let area = edge_fn(s0.0, s0.1, s1.0, s1.1, s2.0, s2.1);
-        if area <= 1e-4 {
+        let is_back = area < 0.0;
+        if allow_backfaces {
+            if area.abs() <= 1e-4 {
+                continue;
+            }
+        } else if area <= 1e-4 {
             continue; // Strict backface culling exposes winding errors immediately!
         }
         let min_x = s0.0.min(s1.0).min(s2.0).floor().max(0.0) as usize;
@@ -585,8 +835,9 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
             max_y,
             inv_area: 1.0 / area,
             avg_z: (s0.2 + s1.2 + s2.2) * (1.0 / 3.0),
+            is_back,
         };
-        if tri.is_translucent {
+        if tri.is_translucent && mode == RenderMode::Shaded {
             blend_tris.push(pt);
         } else {
             opaque_tris.push(pt);
@@ -604,6 +855,7 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
     std::thread::scope(|scope| {
         let mut color_rest = color_buf.as_mut_slice();
         let mut depth_rest = depth_buf.as_mut_slice();
+        let mut hit_rest = hit_buf.as_mut_slice();
         let mut y_start = 0usize;
 
         while y_start < sh {
@@ -611,8 +863,10 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
             let y_end = y_start + rows;
             let (c_band, c_tail) = color_rest.split_at_mut(rows * sw * 3);
             let (d_band, d_tail) = depth_rest.split_at_mut(rows * sw);
+            let (h_band, h_tail) = hit_rest.split_at_mut(rows * sw);
             color_rest = c_tail;
             depth_rest = d_tail;
+            hit_rest = h_tail;
 
             let opaque_ref = &opaque_tris;
             let cam_ref = &cam;
@@ -658,16 +912,25 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                             if z < d_band[idx] {
                                 let wp = pt.tri.a * b0 + pt.tri.b * b1 + pt.tri.c * b2;
                                 let wn = pt.tri.na * b0 + pt.tri.nb * b1 + pt.tri.nc * b2;
-                                let wuv = Vec2::new(
-                                    pt.tri.uv.x * b0 + pt.tri.uv_b.x * b1 + pt.tri.uv_c.x * b2,
-                                    pt.tri.uv.y * b0 + pt.tri.uv_b.y * b1 + pt.tri.uv_c.y * b2,
-                                );
-                                let w_ao = pt.tri.ao[0] * b0 + pt.tri.ao[1] * b1 + pt.tri.ao[2] * b2;
-                                let (rgb, alpha) = shade_pbr(
-                                    wp, wn, cam_ref.pos, wuv, w_ao, pt.tri, tex_ref, palette, shadow_ref, key_dir, fill_dir,
-                                );
+                                let (rgb, alpha) = match mode {
+                                    RenderMode::Shaded => {
+                                        let wuv = Vec2::new(
+                                            pt.tri.uv.x * b0 + pt.tri.uv_b.x * b1 + pt.tri.uv_c.x * b2,
+                                            pt.tri.uv.y * b0 + pt.tri.uv_b.y * b1 + pt.tri.uv_c.y * b2,
+                                        );
+                                        let w_ao = pt.tri.ao[0] * b0 + pt.tri.ao[1] * b1 + pt.tri.ao[2] * b2;
+                                        shade_pbr(
+                                            wp, wn, cam_ref.pos, wuv, w_ao, pt.tri, tex_ref, palette, shadow_ref, key_dir, fill_dir,
+                                        )
+                                    }
+                                    RenderMode::Matcap => (shade_matcap_mode(wn, cam_ref), 1.0),
+                                    RenderMode::Orientation => (shade_orientation_mode(wn, pt.is_back, key_dir), 1.0),
+                                    RenderMode::Normals => (shade_normals_mode(wn), 1.0),
+                                    RenderMode::Silhouette => ([0.05, 0.05, 0.07], 1.0),
+                                };
                                 if alpha >= 0.5 {
                                     d_band[idx] = z;
+                                    h_band[idx] = true;
                                     let p = idx * 3;
                                     c_band[p] = rgb[0];
                                     c_band[p + 1] = rgb[1];
@@ -719,6 +982,7 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                         wp, wn, cam.pos, wuv, w_ao, pt.tri, mesh.textures.as_slice(), palette, &shadow, key_dir, fill_dir,
                     );
                     if alpha > 1e-4 {
+                        hit_buf[idx] = true;
                         let p = idx * 3;
                         color_buf[p] = rgb[0] * alpha + color_buf[p] * (1.0 - alpha);
                         color_buf[p + 1] = rgb[1] * alpha + color_buf[p + 1] * (1.0 - alpha);
@@ -729,21 +993,28 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
         }
     }
 
-    // 2x2 Box downsample to output RGBA Canvas
+    // 2x2 Box downsample to output RGBA Canvas + foreground mask
     let mut canvas = Canvas::new(w, h, [0, 0, 0, 255]);
+    let mut fg_mask = vec![false; w * h];
     for y in 0..h {
         for x in 0..w {
             let mut r = 0.0f32;
             let mut g = 0.0f32;
             let mut b = 0.0f32;
+            let mut hits = 0u32;
             for sy in 0..ss {
                 for sx in 0..ss {
-                    let p = ((y * ss + sy) * sw + (x * ss + sx)) * 3;
+                    let sub_idx = (y * ss + sy) * sw + (x * ss + sx);
+                    if hit_buf[sub_idx] {
+                        hits += 1;
+                    }
+                    let p = sub_idx * 3;
                     r += color_buf[p];
                     g += color_buf[p + 1];
                     b += color_buf[p + 2];
                 }
             }
+            fg_mask[y * w + x] = hits > 0;
             let inv = 255.0 / (ss * ss) as f32;
             let o = (y * w + x) * 4;
             canvas.rgba[o] = (r * inv).clamp(0.0, 255.0).round() as u8;
@@ -789,6 +1060,50 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
                     canvas.draw_line(b.0 as i32, b.1 as i32, c.0 as i32, c.1 as i32, col_wf);
                     canvas.draw_line(c.0 as i32, c.1 as i32, a.0 as i32, a.1 as i32, col_wf);
                 }
+            }
+        }
+    }
+
+    // Optional 3D FFD lattice control-point cage overlay (--lattice)
+    if opts.show_lattice && !mesh.lattices.is_empty() {
+        let wf_w = w as f32;
+        let wf_h = h as f32;
+        let edge_col = [255, 200, 52, 225];
+        let pt_border = [20, 22, 28, 240];
+        let pt_fill = [255, 228, 96, 255];
+        for lc in &mesh.lattices {
+            let [nu, nv, nw] = lc.res;
+            let idx = |i: usize, j: usize, k: usize| (i * nv + j) * nw + k;
+            let mut proj: Vec<Option<(f32, f32, f32)>> = Vec::with_capacity(lc.points.len());
+            for &p in &lc.points {
+                proj.push(cam.project(p, wf_w, wf_h));
+            }
+            for i in 0..nu {
+                for j in 0..nv {
+                    for k in 0..nw {
+                        let Some(p0) = proj[idx(i, j, k)] else { continue };
+                        if i + 1 < nu {
+                            if let Some(p1) = proj[idx(i + 1, j, k)] {
+                                canvas.draw_line(p0.0 as i32, p0.1 as i32, p1.0 as i32, p1.1 as i32, edge_col);
+                            }
+                        }
+                        if j + 1 < nv {
+                            if let Some(p1) = proj[idx(i, j + 1, k)] {
+                                canvas.draw_line(p0.0 as i32, p0.1 as i32, p1.0 as i32, p1.1 as i32, edge_col);
+                            }
+                        }
+                        if k + 1 < nw {
+                            if let Some(p1) = proj[idx(i, j, k + 1)] {
+                                canvas.draw_line(p0.0 as i32, p0.1 as i32, p1.0 as i32, p1.1 as i32, edge_col);
+                            }
+                        }
+                    }
+                }
+            }
+            for p_opt in proj.iter().flatten() {
+                let (cx, cy) = (p_opt.0 as i32, p_opt.1 as i32);
+                canvas.fill_rect(cx - 3, cy - 3, 7, 7, pt_border);
+                canvas.fill_rect(cx - 2, cy - 2, 5, 5, pt_fill);
             }
         }
     }
@@ -906,7 +1221,107 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
         }
     }
 
-    canvas
+    (canvas, fg_mask)
+}
+
+fn resize_rgba_bilinear(src: &RefImage, dst_w: usize, dst_h: usize) -> Canvas {
+    let mut out = Canvas::new(dst_w, dst_h, [0, 0, 0, 255]);
+    let sw = src.width.max(1) as usize;
+    let sh = src.height.max(1) as usize;
+    for y in 0..dst_h {
+        let fy = if dst_h <= 1 {
+            0.0
+        } else {
+            (y as f32 + 0.5) * (sh as f32 / dst_h as f32) - 0.5
+        };
+        let y0 = (fy.floor() as isize).clamp(0, sh as isize - 1) as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..dst_w {
+            let fx = if dst_w <= 1 {
+                0.0
+            } else {
+                (x as f32 + 0.5) * (sw as f32 / dst_w as f32) - 0.5
+            };
+            let x0 = (fx.floor() as isize).clamp(0, sw as isize - 1) as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+            let i00 = (y0 * sw + x0) * 4;
+            let i10 = (y0 * sw + x1) * 4;
+            let i01 = (y1 * sw + x0) * 4;
+            let i11 = (y1 * sw + x1) * 4;
+            let o = (y * dst_w + x) * 4;
+            for c in 0..4 {
+                let a = src.rgba[i00 + c] as f32 * (1.0 - tx) + src.rgba[i10 + c] as f32 * tx;
+                let b = src.rgba[i01 + c] as f32 * (1.0 - tx) + src.rgba[i11 + c] as f32 * tx;
+                out.rgba[o + c] = (a * (1.0 - ty) + b * ty).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn apply_reference_compare(
+    render: &Canvas,
+    fg_mask: &[bool],
+    reference: &RefImage,
+    mode: CompareMode,
+    opacity: f32,
+) -> Canvas {
+    let w = render.width;
+    let h = render.height;
+    let ref_scaled = resize_rgba_bilinear(reference, w, h);
+    match mode {
+        CompareMode::SideBySide => {
+            let mut out = Canvas::new(w * 2, h, [20, 20, 24, 255]);
+            for y in 0..h {
+                let s0 = y * w * 4;
+                let d_left = y * (w * 2) * 4;
+                let d_right = (y * (w * 2) + w) * 4;
+                out.rgba[d_left..d_left + w * 4].copy_from_slice(&ref_scaled.rgba[s0..s0 + w * 4]);
+                out.rgba[d_right..d_right + w * 4].copy_from_slice(&render.rgba[s0..s0 + w * 4]);
+            }
+            out.fill_rect(w as i32 - 1, 0, 2, h as i32, [14, 16, 20, 255]);
+            out.fill_rect(8, 8, 66, 15, [15, 18, 24, 220]);
+            out.draw_text(13, 12, "REFERENCE", [255, 255, 255, 255], 1);
+            out.fill_rect(w as i32 + 8, 8, 44, 15, [15, 18, 24, 220]);
+            out.draw_text(w as i32 + 13, 12, "MODEL", [255, 255, 255, 255], 1);
+            out
+        }
+        CompareMode::Overlay => {
+            let a = opacity.clamp(0.0, 1.0);
+            let mut out = ref_scaled;
+            for i in 0..(w * h) {
+                if fg_mask[i] {
+                    let o = i * 4;
+                    for c in 0..3 {
+                        let v = render.rgba[o + c] as f32 * a + out.rgba[o + c] as f32 * (1.0 - a);
+                        out.rgba[o + c] = v.round().clamp(0.0, 255.0) as u8;
+                    }
+                    out.rgba[o + 3] = 255;
+                }
+            }
+            out
+        }
+        CompareMode::Silhouette => {
+            // Draw crisp 3px bright-magenta model silhouette outline directly over the reference image
+            let mut out = ref_scaled;
+            let is_fg = |x: usize, y: usize| -> bool { fg_mask[y * w + x] };
+            for y in 1..h.saturating_sub(1) {
+                for x in 1..w.saturating_sub(1) {
+                    if is_fg(x, y)
+                        && (!is_fg(x - 1, y)
+                            || !is_fg(x + 1, y)
+                            || !is_fg(x, y - 1)
+                            || !is_fg(x, y + 1))
+                    {
+                        out.fill_rect(x as i32 - 1, y as i32 - 1, 3, 3, [255, 40, 200, 255]);
+                    }
+                }
+            }
+            out
+        }
+    }
 }
 
 fn draw_ground_grid(
@@ -986,15 +1401,27 @@ fn draw_axis_triad(canvas: &mut Canvas, cam: &Camera) {
     }
 }
 
-pub fn render_to_png(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Vec<u8> {
-    let flat_owned;
+fn prepare_render_mesh(mesh: &Mesh, opts: &RenderOptions) -> Option<Mesh> {
     let has_active_morphs = mesh.morphs.iter().any(|m| m.default_weight.abs() > 1e-6);
-    let render_mesh = if mesh.nodes.is_empty() && !has_active_morphs {
-        mesh
+    let has_filter = !opts.only_parts.is_empty() || !opts.hide_parts.is_empty();
+    if mesh.nodes.is_empty() && !has_active_morphs && !has_filter {
+        return None;
+    }
+    let flat = if mesh.nodes.is_empty() && !has_active_morphs {
+        mesh.clone()
     } else {
-        flat_owned = mesh.flattened_visual();
-        &flat_owned
+        mesh.flattened_visual()
     };
+    Some(if has_filter {
+        filter_mesh_by_tags(&flat, &opts.only_parts, &opts.hide_parts)
+    } else {
+        flat
+    })
+}
+
+pub fn render_to_png(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Vec<u8> {
+    let prepared = prepare_render_mesh(mesh, opts);
+    let render_mesh = prepared.as_ref().unwrap_or(mesh);
     let mut o = opts.clone();
     if o.hud && o.label.is_none() {
         let bb = render_mesh.compute_bounds();
@@ -1010,14 +1437,8 @@ pub fn render_to_png(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Ve
 
 /// Render a 2x2 turntable contact sheet (`yaw`, `yaw+90`, `yaw+180`, `yaw+270`) with clean HUD footer.
 pub fn render_turntable_png(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Vec<u8> {
-    let flat_owned;
-    let has_active_morphs = mesh.morphs.iter().any(|m| m.default_weight.abs() > 1e-6);
-    let mesh = if mesh.nodes.is_empty() && !has_active_morphs {
-        mesh
-    } else {
-        flat_owned = mesh.flattened_visual();
-        &flat_owned
-    };
+    let prepared = prepare_render_mesh(mesh, opts);
+    let mesh = prepared.as_ref().unwrap_or(mesh);
     let cell_w = opts.width.max(160);
     let cell_h = opts.height.max(120);
     let total_w = cell_w as usize * 2;
@@ -1037,6 +1458,7 @@ pub fn render_turntable_png(mesh: &Mesh, palette: &Palette, opts: &RenderOptions
         sub.width = cell_w;
         sub.height = cell_h;
         sub.yaw_deg = *yaw;
+        sub.ref_image = None;
         sub.label = Some(format!("{name} Y:{:.0} P:{:.0}", yaw % 360.0, sub.pitch_deg));
         let cell = render_view_canvas(mesh, palette, &sub);
         let ox = (idx % 2) * cell_w as usize;
