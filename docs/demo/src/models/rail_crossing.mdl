@@ -21,9 +21,9 @@ cyl signal_red     -0.36,2.30,0.09 0.13,0.13,0.04 r=90,0,0 seg=16 m=xz
 # Sun visors perched cleanly above both front & back red lenses!
 box iron_dark      -0.36,2.46,0.14 0.24,0.025,0.16 bev=0.004 wn=1 m=xz
 
-# Classic Japanese yellow-and-black SVG crossbuck sign mounted at Y=3.05m (front & back!)
-decal @crossbuck_f ../svg/crossing_sign.svg 0,3.05,0.105  0.96,0.96 res=256 alpha=blend
-decal @crossbuck_b ../svg/crossing_sign.svg 0,3.05,-0.105 0.96,0.96 res=256 alpha=blend r=0,180,0
+# Classic Japanese yellow-and-black SVG crossbuck sign mounted at Y=3.05m (front & back, opaque alpha=mask!)
+decal @crossbuck_f ../svg/crossing_sign.svg 0,3.05,0.105  0.96,0.96 res=256 alpha=mask
+decal @crossbuck_b ../svg/crossing_sign.svg 0,3.05,-0.105 0.96,0.96 res=256 alpha=mask r=0,180,0
 
 # Mechanical counterweight housing at Y=1.05m
 box iron_dark       0.18,1.02,0    0.34,0.44,0.28 bev=0.02 wn=1

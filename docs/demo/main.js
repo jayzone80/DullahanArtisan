@@ -344,6 +344,10 @@ const ghibliFilmPass = new ShaderPass({
         col += (glowSum / 16.0) * vec3(1.04, 1.00, 0.90) * 0.075;
       }
 
+      // Perceptual vibrancy boost (restores vivid sunlit summer color richness under AgX!)
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, 1.18);
+
       // Subtle warm cinematic lens vignette framing the summer vista
       vec2 vc = vUv - 0.5;
       float vig = 1.0 - dot(vc, vc) * 0.20;
@@ -3223,6 +3227,15 @@ function buildLushFoliage(leafTex, cypressTex, wildflowerTex) {
   addInstanced(farCypressCanopyGeo, matCypress.mat, farCypressTrunks, false);
 
   // Lush Painterly Spherical-Normal Meadow & Hillside Bushes (380 total — fills out the forested hill understory!)
+  const crossRoadFrame = getTrackFrame(T_CROSSING);
+  const isOnCrossingRoad = (x, z, padAlong = 4.6, maxAcross = 34) => {
+    const dx = x - crossRoadFrame.pos.x;
+    const dz = z - crossRoadFrame.pos.z;
+    const along  = Math.abs(dx * crossRoadFrame.tan.x + dz * crossRoadFrame.tan.z);
+    const across = Math.abs(dx * crossRoadFrame.right.x + dz * crossRoadFrame.right.z);
+    return along < padAlong && across < maxAcross;
+  };
+
   const bushMats = [];
   for (let i = 0; i < 950 && bushMats.length < 380; i++) {
     let x, z;
@@ -3241,6 +3254,7 @@ function buildLushFoliage(leafTex, cypressTex, wildflowerTex) {
     const y = getTerrainHeight(x, z);
     if (y < WATER_Y + 1.2 || y > 38 || queryClosestTrack(x, z).dist < 3.5) continue;
     if (getTerrainSlope(x, z) > 0.28) continue; // Never place bushes clinging to steep cliffs!
+    if (isOnCrossingRoad(x, z, 4.8, 34)) continue; // Keep the country dirt road completely clear!
     if (Math.hypot(x - stationPos.x, z - stationPos.z) < 11.0) continue;
     if (Math.hypot(x - shrinePos.x,  z - shrinePos.z)  < 6.8) continue; // Keep Torii Shrine steps & gate bush-free!
     if (foxRoot && Math.hypot(x - foxRoot.position.x, z - foxRoot.position.z) < 3.5) continue;
@@ -3274,6 +3288,7 @@ function buildLushFoliage(leafTex, cypressTex, wildflowerTex) {
     const y = getTerrainHeight(x, z);
     if (y < WATER_Y + 0.9 || y > 28 || queryClosestTrack(x, z).dist < 6.0) return false;
     if (getTerrainSlope(x, z) > 0.22) return false; // Only nestle boulders into gentle meadows, never steep slopes!
+    if (isOnCrossingRoad(x, z, 5.2, 34)) return false; // Keep crossing dirt lane free of boulders!
     if (Math.hypot(x - stationPos.x, z - stationPos.z) < 8.5) return false;
     const sc = 0.62 + rand() * 1.05;
     d.position.set(x, y - 0.26 * sc, z);
