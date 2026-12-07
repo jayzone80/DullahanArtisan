@@ -1,0 +1,13 @@
+# Sparkling Turquoise Mountain River Loop (6s seamless stereo loop — spatialized under the Stone Viaduct Bridge!)
+sfx river_loop dur=6.0 sr=32000 ch=2 loop=1 xfade=.85 curve=eqp norm=-1 seed=52
+
+# Deep smooth water current body
+noi brown g=.54 lfo=g:.333:.18:sin:0 cl=1 | flt lp 290 q=.75
+# Mid swirling river foam around stone bridge piers
+noi pink  g=.46 pan=-.50 lfo=g:.50:.24:sin:0,cf:.333:280:sin:.15 cl=1 | flt bp 760 q=1.1
+noi pink  g=.46 pan=.50  lfo=g:.50:.24:sin:.50,cf:.333:320:sin:.65 cl=1 | flt bp 980 q=1.1
+# High sunlit sparkling babble over river pebbles
+noi pink  g=.26 pan=-.35 lfo=g:.666:.30:sin:.20 cl=1 | flt bp 2400 q=1.6
+noi pink  g=.24 pan=.35  lfo=g:.833:.28:sin:.70 cl=1 | flt bp 3200 q=1.8
+
+bus | flt hp 45 | flt lp 5600 q=.7

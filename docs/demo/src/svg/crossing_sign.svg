@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Classic Japanese Yellow & Black Railroad Crossing Crossbuck Sign -->
+  <defs>
+    <clipPath id="bladeA">
+      <rect x="14" y="102" width="228" height="52" rx="8" transform="rotate(36 128 128)"/>
+    </clipPath>
+    <clipPath id="bladeB">
+      <rect x="14" y="102" width="228" height="52" rx="8" transform="rotate(-36 128 128)"/>
+    </clipPath>
+  </defs>
+  <!-- Blade A -->
+  <g clip-path="url(#bladeA)">
+    <rect x="0" y="0" width="256" height="256" fill="#f5c62a"/>
+    <g fill="#1c1f24" transform="rotate(36 128 128)">
+      <polygon points="34,92 58,92 40,164 16,164"/>
+      <polygon points="82,92 106,92 88,164 64,164"/>
+      <polygon points="130,92 154,92 136,164 112,164"/>
+      <polygon points="178,92 202,92 184,164 160,164"/>
+    </g>
+  </g>
+  <rect x="14" y="102" width="228" height="52" rx="8" transform="rotate(36 128 128)" fill="none" stroke="#1c1f24" stroke-width="7"/>
+
+  <!-- Blade B -->
+  <g clip-path="url(#bladeB)">
+    <rect x="0" y="0" width="256" height="256" fill="#f5c62a"/>
+    <g fill="#1c1f24" transform="rotate(-36 128 128)">
+      <polygon points="34,92 58,92 40,164 16,164"/>
+      <polygon points="82,92 106,92 88,164 64,164"/>
+      <polygon points="130,92 154,92 136,164 112,164"/>
+      <polygon points="178,92 202,92 184,164 160,164"/>
+    </g>
+  </g>
+  <rect x="14" y="102" width="228" height="52" rx="8" transform="rotate(-36 128 128)" fill="none" stroke="#1c1f24" stroke-width="7"/>
+
+  <!-- Center steel rivet hub -->
+  <circle cx="128" cy="128" r="14" fill="#2a2f36" stroke="#f5c62a" stroke-width="4"/>
+  <circle cx="128" cy="128" r="5" fill="#9aa4ae"/>
+</svg>

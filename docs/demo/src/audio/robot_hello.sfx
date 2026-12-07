@@ -1,0 +1,14 @@
+# Cheerful Formant-Synthesized Clockwork Automaton Stationmaster Greeting! (--var 3)
+sfx robot_hello dur=0.92 sr=44100 ch=2 norm=-1 seed=44
+use natsuyama.kit
+
+# Friendly rising 4-syllable greeting ("O - ha - yo - ee!") with delicate clockwork bell sparkle
+ref robo_o t=0.04 g=.85
+ref robo_a t=0.22 g=.90
+ref robo_e t=0.40 g=.88
+ref robo_i t=0.58 g=.95
+
+# Tiny brass chime accent at the end of the wave
+mod 1760 p=1:1:.28,2.0:.55:.16,3.01:.30:.10 dur=.34 t=.60 env=.002,.12,0,.18 g=.24
+
+bus | flt hp 110 | rev .52 .22

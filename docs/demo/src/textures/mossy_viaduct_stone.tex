@@ -1,0 +1,23 @@
+# Natsuyama Mossy Stone Viaduct & Station Platform Masonry (Seamless 512 PBR + Carved Cracks & Moss)
+tex mossy_viaduct_stone size=512 tile=2,2 depth=0.16 wrap=xy normal=gl ao_rad=0.14 ao_str=1.14 vary=0.08 seed=204
+pal ../natsuyama.pal
+
+# Staggered hand-hewn limestone ashlar courses
+stones rows=6 cols=4 mats=stone_a,stone_b,stone_c,stone_light,stone_a mortar=mortar_moss gap=0.032 bev=0.026 h=0.080..0.125 tilt=2.4 stagger=0.5 jx=0.14 jy=0.08 vary=0.13 seed=204
+
+# Natural weathered limestone grain
+grain  scale=18 amp=0.072 rough=0.09 bump=0.0040 mask=high seed=13
+grain  scale=36 amp=0.044 rough=0.06 bump=0.0020 mask=all  seed=27
+
+# Sunlit cream highlights along stone bevel edges
+edge   #e4dfd0 str=0.50 thresh=0.12 chip=0.38 rough=0.84 bump=-0.0040 scale=14 seed=35
+
+# Deep mossy mortar crevices
+cavity #282c22 str=0.64 depth=0.40 rough=0.96
+
+# Vector hairline stone cracks carved into height/normal/AO
+svg    stone_cracks.svg blend=mul opacity=0.72 mask=high rough=0.94 height=-0.010 blur=1.3 ao=0.80
+
+# Vibrant summer countryside moss clinging to mortar & top ledges
+moss   #467a2e alt=#82b242 str=0.84 cov=0.42 up=0.80 cav=0.86 rough=0.94 bump=0.0065 scale=6 seed=47
+svg    stone_moss.svg blend=over opacity=0.80 mask=cavity rough=0.94 height=0.005 blur=1.6 ao=0.22

@@ -1,0 +1,42 @@
+pal ../natsuyama.pal
+ao strength=0.60 radius=1.0 samples=20
+
+# Classic Japanese Rural Railroad Crossing Post (Fumikiri)
+# Showcases: SVG crossbuck decal, dual HDR flashing red warning lamps + sockets, animated node barrier_arm!
+
+# Concrete base & yellow/black striped steel mast
+box stone_trim_grad 0,-0.6,0  0.54,0.82,0.54 bev=0.025 wn=1 a=b grad=y:0.15..0.90
+cyl paint_yellow    0,0.20,0  0.075,0.075,3.45 seg=12 a=b
+# Alternating black warning bands along mast
+cyl paint_black     0,0.55,0  0.079,0.079,0.34 seg=12 a=b
+cyl paint_black     0,1.25,0  0.079,0.079,0.34 seg=12 a=b
+cyl paint_black     0,1.95,0  0.079,0.079,0.34 seg=12 a=b
+cyl paint_black     0,2.65,0  0.079,0.079,0.34 seg=12 a=b
+cyl iron_dark       0,3.62,0  0.10,0.08,0.12 seg=12 a=b bev=0.01 wn=1
+
+# Dual round flashing red crossing warning lamps (visible on BOTH front +Z & rear -Z faces!)
+box iron_dark       0,2.30,0.00    0.96,0.12,0.12 bev=0.012 wn=1
+cyl iron_dark      -0.36,2.30,0.00 0.17,0.17,0.18 r=90,0,0 seg=16 bev=0.010 wn=1 m=x
+cyl signal_red     -0.36,2.30,0.09 0.13,0.13,0.04 r=90,0,0 seg=16 m=xz
+# Sun visors perched cleanly above both front & back red lenses!
+box iron_dark      -0.36,2.46,0.14 0.24,0.025,0.16 bev=0.004 wn=1 m=xz
+
+# Classic Japanese yellow-and-black SVG crossbuck sign mounted at Y=3.05m (front & back!)
+decal @crossbuck_f ../svg/crossing_sign.svg 0,3.05,0.105  0.96,0.96 res=256 alpha=blend
+decal @crossbuck_b ../svg/crossing_sign.svg 0,3.05,-0.105 0.96,0.96 res=256 alpha=blend r=0,180,0
+
+# Mechanical counterweight housing at Y=1.05m
+box iron_dark       0.18,1.02,0    0.34,0.44,0.28 bev=0.02 wn=1
+
+# Animated crossing gate barrier arm (pivots around local Z from 0 deg horizontal to +82 deg upright!)
+node barrier_arm 0.22,1.06,0.16
+  # Counterweight drum on left side
+  cyl iron_dark    -0.55,0,0  0.14,0.14,0.12 r=90,0,0 seg=12 bev=0.015 wn=1
+  box iron_dark    -0.24,0,0  0.64,0.08,0.05 bev=0.008 wn=1
+  # Long yellow-and-black striped wooden barrier boom extending along +X (3.2m)
+  box paint_yellow  1.60,0,0  3.20,0.085,0.045 bev=0.008 wn=1
+  box paint_black   0.45,0,0  0.34,0.090,0.050 rep=5:0.62,0,0
+end
+
+socket lamp_l  -0.36,2.30,0.24
+socket lamp_r   0.36,2.30,0.24

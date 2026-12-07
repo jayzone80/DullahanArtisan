@@ -1,0 +1,15 @@
+pal ../natsuyama.pal
+ao strength=0.60 radius=1.0 samples=18
+
+# Smooth Organic Japanese Cypress / Cedar (Sugi) Trunk (sm=1, slender tapering Catmull-Rom spline!)
+grp @trunk 0,0,0 grad=y:0.0..0.95
+  lof bark_grad 0,0,0 0:-0.6:0/.28:.28,0.02:1.6:0.01/.19:.19,-0.02:4.4:0.02/.12:.12,0.01:7.2:0/.04:.04 seg=12 curve=catmull sub=4 sm=1
+  lof bark_grad 0,0,0 0.04:0.3:0.04/.12:.12,0.24:-0.15:0.18/.07:.07,0.42:-0.45:0.28/.04:.04 seg=8 curve=catmull sub=2 sm=1
+  lof bark_grad 0,0,0 -0.04:0.3:-0.04/.12:.12,-0.24:-0.15:-0.16/.07:.07,-0.40:-0.45:-0.26/.04:.04 seg=8 curve=catmull sub=2 sm=1
+end
+
+socket tier_0  0,2.2,0
+socket tier_1  0,3.8,0
+socket tier_2  0,5.4,0
+socket tier_3  0,6.8,0
+socket tier_4  0,7.9,0

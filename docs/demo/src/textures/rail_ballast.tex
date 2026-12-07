@@ -1,0 +1,56 @@
+# Organic Stylized Crushed Railway Gravel Ballast (Seamless 512px PBR Albedo + Normal — Scattered 3D Pebbles!)
+tex rail_ballast size=512 tile=1.5,1.5 depth=0.09 wrap=xy normal=gl ao_rad=0.09 ao_str=1.15 vary=0.08 seed=405
+pal ../natsuyama.pal
+
+# Compacted earthy gravel bed + toroidally wrapped 3D organic faceted pebbles (ZERO brick grid!)
+mesh
+  box soil_grad 0,0,0.008 1.8,1.8,0.016
+  # Scattered overlapping river-gravel & crushed granite stones across [-0.75..+0.75]
+  ico ter_sand    -0.62,-0.58,0.030 0.13 sub=1 jit=0.30 seed=1  s=1.25,0.92,0.52 r=8,14,22
+  ico stone_b     -0.34,-0.64,0.028 0.12 sub=1 jit=0.30 seed=2  s=1.10,1.22,0.48 r=-10,6,-35
+  ico stone_light -0.06,-0.54,0.032 0.14 sub=1 jit=0.28 seed=3  s=1.30,0.88,0.54 r=12,-8,48
+  ico stone_a      0.26,-0.62,0.028 0.12 sub=1 jit=0.30 seed=4  s=1.15,1.05,0.50 r=-6,12,18
+  ico ter_sand     0.56,-0.56,0.032 0.14 sub=1 jit=0.28 seed=5  s=1.22,0.94,0.52 r=10,-12,-28
+  ico stone_b     -0.54,-0.28,0.030 0.13 sub=1 jit=0.30 seed=6  s=1.18,0.96,0.50 r=-8,10,64
+  ico stone_light -0.22,-0.32,0.034 0.15 sub=1 jit=0.28 seed=7  s=1.28,0.86,0.54 r=6,-14,-15
+  ico ter_sand     0.12,-0.24,0.030 0.13 sub=1 jit=0.30 seed=8  s=1.12,1.18,0.50 r=-12,8,38
+  ico stone_a      0.44,-0.30,0.032 0.14 sub=1 jit=0.28 seed=9  s=1.24,0.90,0.52 r=9,11,-52
+  ico stone_light  0.70,-0.22,0.028 0.12 sub=1 jit=0.30 seed=10 s=1.16,1.04,0.48 r=-7,-9,24
+  ico stone_a     -0.66,0.04,0.032 0.14 sub=1 jit=0.28 seed=11 s=1.26,0.92,0.52 r=11,6,-42
+  ico ter_sand    -0.36,0.02,0.034 0.15 sub=1 jit=0.30 seed=12 s=1.20,0.95,0.54 r=-9,-11,16
+  ico stone_b     -0.04,0.08,0.030 0.13 sub=1 jit=0.30 seed=13 s=1.15,1.12,0.50 r=8,-6,72
+  ico stone_light  0.28,0.02,0.034 0.14 sub=1 jit=0.28 seed=14 s=1.28,0.88,0.54 r=-11,9,-20
+  ico ter_sand     0.58,0.08,0.030 0.13 sub=1 jit=0.30 seed=15 s=1.14,1.08,0.50 r=7,13,44
+  ico stone_light -0.52,0.34,0.032 0.14 sub=1 jit=0.28 seed=16 s=1.24,0.92,0.52 r=-10,7,-62
+  ico stone_a     -0.18,0.36,0.030 0.13 sub=1 jit=0.30 seed=17 s=1.16,1.10,0.50 r=12,-8,26
+  ico ter_sand     0.14,0.32,0.034 0.15 sub=1 jit=0.28 seed=18 s=1.28,0.90,0.54 r=-6,12,-34
+  ico stone_b      0.46,0.36,0.030 0.13 sub=1 jit=0.30 seed=19 s=1.18,1.02,0.50 r=9,-10,58
+  ico stone_a      0.72,0.42,0.028 0.12 sub=1 jit=0.30 seed=20 s=1.12,1.16,0.48 r=-8,6,-14
+  ico ter_sand    -0.64,0.64,0.030 0.13 sub=1 jit=0.30 seed=21 s=1.22,0.94,0.52 r=10,-12,32
+  ico stone_b     -0.32,0.62,0.034 0.14 sub=1 jit=0.28 seed=22 s=1.26,0.88,0.54 r=-7,9,-48
+  ico stone_light  0.02,0.64,0.030 0.13 sub=1 jit=0.30 seed=23 s=1.14,1.14,0.50 r=11,8,18
+  ico stone_a      0.34,0.66,0.032 0.14 sub=1 jit=0.28 seed=24 s=1.24,0.92,0.52 r=-9,-7,-26
+  ico ter_sand     0.64,0.68,0.028 0.12 sub=1 jit=0.30 seed=25 s=1.16,1.06,0.48 r=6,11,54
+  # Smaller filler gravel chips tucked into gaps
+  ico stone_b     -0.46,-0.46,0.022 0.085 sub=1 jit=0.28 seed=31 s=1.1,0.9,0.5 r=4,8,15
+  ico stone_light -0.14,-0.40,0.022 0.085 sub=1 jit=0.28 seed=32 s=1.2,0.85,0.5 r=-5,6,60
+  ico ter_sand     0.28,-0.44,0.022 0.085 sub=1 jit=0.28 seed=33 s=1.0,1.1,0.5 r=7,-4,-30
+  ico stone_a      0.62,-0.40,0.022 0.085 sub=1 jit=0.28 seed=34 s=1.15,0.9,0.5 r=-6,9,45
+  ico stone_light -0.40,-0.14,0.022 0.085 sub=1 jit=0.28 seed=35 s=1.1,1.0,0.5 r=8,-7,-22
+  ico stone_b     -0.06,-0.12,0.022 0.085 sub=1 jit=0.28 seed=36 s=1.2,0.9,0.5 r=-8,5,74
+  ico ter_sand     0.30,-0.14,0.022 0.085 sub=1 jit=0.28 seed=37 s=1.05,1.1,0.5 r=5,9,-50
+  ico stone_a     -0.34,0.20,0.022 0.085 sub=1 jit=0.28 seed=38 s=1.15,0.9,0.5 r=-4,-8,34
+  ico stone_light  0.00,0.22,0.022 0.085 sub=1 jit=0.28 seed=39 s=1.1,1.05,0.5 r=9,4,-16
+  ico stone_b      0.34,0.18,0.022 0.085 sub=1 jit=0.28 seed=40 s=1.2,0.88,0.5 r=-7,8,62
+  ico ter_sand    -0.46,0.48,0.022 0.085 sub=1 jit=0.28 seed=41 s=1.1,0.95,0.5 r=6,-9,-40
+  ico stone_a     -0.08,0.50,0.022 0.085 sub=1 jit=0.28 seed=42 s=1.15,1.0,0.5 r=-9,6,22
+  ico stone_light  0.24,0.50,0.022 0.085 sub=1 jit=0.28 seed=43 s=1.1,0.92,0.5 r=7,7,-56
+  ico stone_b      0.56,0.52,0.022 0.085 sub=1 jit=0.28 seed=44 s=1.2,0.9,0.5 r=-5,-6,38
+end
+
+# Fine gravel grit & pebble highlights
+grain  scale=28 amp=0.075 rough=0.09 bump=0.0036 mask=all seed=19
+grain  scale=58 amp=0.048 rough=0.06 bump=0.0020 mask=all seed=37
+edge   #eee4d0 str=0.42 thresh=0.12 chip=0.35 rough=0.85 bump=-0.0020 scale=24 seed=51
+cavity #3f3428 str=0.64 depth=0.40 rough=0.96
+moss   #5e8a36 alt=#88b448 str=0.26 cov=0.08 up=0.75 cav=0.88 rough=0.94 bump=0.002 scale=10 seed=63

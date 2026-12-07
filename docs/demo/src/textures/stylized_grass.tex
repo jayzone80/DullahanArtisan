@@ -1,0 +1,20 @@
+# Organic Painterly Ghibli Summer Meadow Grass (Seamless 512px PBR Albedo + Normal)
+tex stylized_grass size=512 tile=3,3 depth=0.06 wrap=xy normal=gl ao_rad=0.08 ao_str=0.65 vary=0.05 seed=312
+pal ../natsuyama.pal
+
+# Flat organic turf base (ZERO masonry grid!)
+mesh
+  box ter_meadow 0,0,0.01  3.4,3.4,0.02
+end
+
+# Multi-scale painterly Ghibli meadow color & bump texture
+grain  scale=7  amp=0.105 rough=0.06 bump=0.0040 mask=all seed=14
+grain  scale=19 amp=0.075 rough=0.08 bump=0.0032 mask=all seed=29
+grain  scale=44 amp=0.048 rough=0.06 bump=0.0018 mask=all seed=47
+
+# Lush dappled sunlit clover & emerald grass patches
+moss   #3c7e2c alt=#98d04a str=0.72 cov=0.58 up=0.55 cav=0.35 rough=0.88 bump=0.0030 scale=5 seed=73
+moss   #76ba3a alt=#b2e056 str=0.55 cov=0.42 up=0.65 cav=0.25 rough=0.86 bump=0.0022 scale=11 seed=91
+
+# Crisp painted grass-blade brushstroke normal & albedo accents!
+svg    grass_strokes.svg blend=over opacity=0.78 mask=all rough=0.85 height=0.0055 blur=0.9 ao=0.18

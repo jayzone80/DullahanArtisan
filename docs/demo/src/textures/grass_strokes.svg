@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Organic Ghibli painterly summer grass brushstrokes & clover clusters (wraps cleanly!) -->
+  <g fill="none" stroke="#8ed248" stroke-linecap="round" opacity="0.72">
+    <path d="M18 36 Q24 22 30 14" stroke-width="3.5"/>
+    <path d="M26 38 Q34 26 42 20" stroke-width="3.0"/>
+    <path d="M84 52 Q90 36 96 28" stroke-width="3.8"/>
+    <path d="M92 54 Q102 42 108 36" stroke-width="3.0"/>
+    <path d="M168 42 Q174 26 182 18" stroke-width="3.6"/>
+    <path d="M178 44 Q186 32 194 26" stroke-width="2.8"/>
+    <path d="M224 78 Q230 62 238 54" stroke-width="3.5"/>
+    <path d="M44 128 Q52 112 58 102" stroke-width="3.8"/>
+    <path d="M54 130 Q64 118 70 112" stroke-width="3.0"/>
+    <path d="M132 114 Q138 98 146 88" stroke-width="3.6"/>
+    <path d="M142 118 Q152 106 160 98" stroke-width="3.0"/>
+    <path d="M206 146 Q214 132 222 122" stroke-width="3.4"/>
+    <path d="M24 204 Q32 188 38 178" stroke-width="3.6"/>
+    <path d="M104 218 Q112 202 120 192" stroke-width="3.8"/>
+    <path d="M114 222 Q124 210 132 204" stroke-width="3.0"/>
+    <path d="M186 210 Q194 196 202 186" stroke-width="3.5"/>
+  </g>
+  <g fill="none" stroke="#3c7a2a" stroke-linecap="round" opacity="0.58">
+    <path d="M58 66 Q64 52 70 46" stroke-width="3.2"/>
+    <path d="M136 68 Q142 54 148 48" stroke-width="3.2"/>
+    <path d="M214 34 Q220 20 226 14" stroke-width="3.0"/>
+    <path d="M88 158 Q94 144 102 136" stroke-width="3.4"/>
+    <path d="M172 162 Q178 148 186 140" stroke-width="3.4"/>
+    <path d="M62 238 Q68 224 76 216" stroke-width="3.2"/>
+    <path d="M152 242 Q158 228 166 220" stroke-width="3.2"/>
+    <path d="M232 222 Q238 208 244 200" stroke-width="3.0"/>
+  </g>
+</svg>

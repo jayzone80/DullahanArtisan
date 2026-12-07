@@ -1,0 +1,45 @@
+pal ../natsuyama.pal
+# Natsuyama Valley — Flowing Eroded Japanese Countryside Valley, Meandering River Gorge & Layered Mountain Ridges
+# World: 360 x 52 x 360 m (u = X/360, v = Z/360 in [-0.5..+0.5])
+# River surface at sea=0.13 (Y = 6.76 m); railway meadow terrace around h ~ 0.26 (Y ~ 13.5 m)
+terrain natsuyama_valley size=256 world=360,52,360 seed=113 sea=0.13
+
+# 1. Full-canvas countryside valley floor (no sandy corner dropouts)
+plateau  0.00,0.00   0.74 0.26 flat=0.92 blend=0.98
+
+# 2. Flowing layered Japanese mountain ridges around the valley rim (connected, asymmetric, painterly!)
+ridge   -0.48:-0.26,-0.30:-0.38,-0.12:-0.42,0.02:-0.38             w=0.22 h=0.80 sharp=1.12 op=max
+ridge    0.16:-0.40,0.34:-0.34,0.46:-0.16,0.44:0.12,0.38:0.34      w=0.23 h=0.76 sharp=1.14 op=max
+ridge    0.34:0.36,0.12:0.44,-0.16:0.42,-0.38:0.32,-0.46:0.06,-0.46:-0.24  w=0.22 h=0.72 sharp=1.14 op=max
+
+# Accented distant peaks rising softly out of the ridges
+peak    -0.22,-0.41  0.24 0.92 sharp=1.18 op=max
+peak     0.28,-0.38  0.25 0.86 sharp=1.20 op=max
+peak     0.44,0.22   0.23 0.80 sharp=1.16 op=max
+peak    -0.42,0.18   0.24 0.78 sharp=1.15 op=max
+
+# 3. Scenic inner landforms:
+#    - Grassy hillside embankment directly behind the SE brick retaining wall
+ridge   -0.06:0.24,0.06:0.23,0.17:0.18,0.24:0.10  w=0.105 h=0.39 sharp=1.06 op=max
+#    - Torii shrine knoll overlooking the NW curve & turquoise river
+peak    -0.11,-0.25  0.125 0.42 sharp=1.10 op=max
+#    - Gentle sunlit meadow swell inside the track loop
+peak    -0.07,0.02   0.105 0.31 sharp=1.04 op=max
+
+# 4. Graceful meandering river valley sweeping from NNW under the NE viaduct (+0.11,-0.08) out to East
+valley  -0.04:-0.50,0.02:-0.34,0.08:-0.20,0.12:-0.08,0.19:-0.03,0.30:-0.05,0.42:-0.08,0.52:-0.11  w=0.095 depth=0.22 flat=0.36
+
+# 5. Organic geological domain-warp & ridging noise + 65k hydraulic & thermal erosion (erodes riverbanks naturally!)
+noise warp  oct=5 freq=2.4 amp=0.115 mask=high
+noise ridge oct=4 freq=3.6 amp=0.065 mask=slope
+erode drops=65000 inertia=0.13 cap=4.2 dep=0.24 ero=0.28 evap=0.022 rad=2 steps=52 thermal=10 talus=0.013
+
+# 6. Gently ensure the river channel stays submerged under the viaduct bridge
+valley  -0.04:-0.50,0.02:-0.34,0.08:-0.20,0.12:-0.08,0.19:-0.03,0.30:-0.05,0.42:-0.08,0.52:-0.11  w=0.075 depth=0.10 flat=0.35
+smooth iters=1
+
+# 7. 4-channel Ghibli summer biome splats
+splat r ter_sand   h=0..0.155   slope=0..30  w=1.4 sharp=15
+splat g ter_meadow h=0.13..0.46 slope=0..38  w=1.3 sharp=12
+splat b ter_cliff  h=0.0..1.0   slope=37..90 w=1.4 sharp=14
+splat a ter_hill   h=0.42..1.0  slope=0..58  w=1.3 sharp=10

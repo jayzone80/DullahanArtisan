@@ -1,0 +1,18 @@
+# Living Japanese Summer Countryside Ambience (8s seamless stereo loop: meadow breeze, distant cicadas & songbirds)
+sfx summer_ambience dur=8.0 sr=32000 ch=2 loop=1 xfade=.95 curve=eqp norm=-1 seed=88
+use natsuyama.kit
+
+# Soft warm stereo meadow breeze
+noi brown g=.38 lfo=g:.125:.25:sin:0 cl=1 | flt lp 195 q=.7
+noi pink  g=.38 pan=-.55 lfo=g:.25:.42:sin:0,cf:.25:210:sin:.12 cl=1 | flt bp 490 q=1.4
+noi pink  g=.38 pan=.55  lfo=g:.25:.42:sin:.50,cf:.25:240:sin:.62 cl=1 | flt bp 630 q=1.4
+
+# Gentle shimmering summer cicada chorus in the distant trees (delicate rhythmic 4kHz-5kHz pulse!)
+noi pink  g=.18 pan=-.45 lfo=g:.5:.55:sin:0 cl=1 | flt bp 4200 q=4.5
+noi pink  g=.16 pan=.48  lfo=g:.375:.50:sin:.33 cl=1 | flt bp 4800 q=4.8
+
+# Distant Japanese mountain warblers & summer chirps
+sct bird_warbler n=3 win=.6..7.0 gap=1.80 pr=-2..3 gr=.45..0.85 pan=-.80..0.80 seed=31 g=.44 | rev .84 .44 pre=20
+sct bird_chirp   n=6 win=.3..7.4 gap=.95  pr=-3..4 gr=.35..0.80 pan=-.88..0.88 seed=67 g=.36 | rev .80 .40 pre=16
+
+bus | flt hp 35 | flt lp 6400 q=.7

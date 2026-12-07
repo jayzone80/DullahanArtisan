@@ -1,0 +1,22 @@
+pal ../natsuyama.pal
+ao strength=0.65 radius=1.2 samples=24
+
+# Weathered Countryside Red Brick Retaining Wall Segment (L = 6.0m along Z, H = 2.4m above track base)
+# Uses World-Space Box UV Unwrap (.tex red brick) + limestone coping + buttress pilasters + hillside grass crest
+
+tex red_brick ../textures/red_brick_wall.tex res=512 tile=1.6,1.6
+
+$len = 6.0
+$h   = 2.35
+
+# Main brick retaining wall + deep foundation skirt (-1.2m) + end pilasters (seamless Box-UV bricks!)
+grp @brick_body 0,0,0 uv=box:0.85
+  box red_brick 0,-1.2,0        0.72,$h+1.2,$len   a=b
+  box red_brick -0.10,-1.2,-2.85 0.90,$h+1.25,0.56 a=b m=z
+end
+
+# Sunlit beveled limestone coping slabs (clean architectural rhythm, zero repeating dots!)
+grp @wall_top 0,0,0
+  box stone_trim_grad  0,$h,0         0.88,0.18,$len bev=0.025 wn=1 a=b grad=y:0.20..0.98
+  box stone_trim_grad -0.10,$h+0.05,-2.85 1.06,0.20,0.68  bev=0.025 wn=1 a=b m=z grad=y:0.22..1.00
+end

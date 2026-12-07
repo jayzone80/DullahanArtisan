@@ -1,0 +1,64 @@
+pal ../natsuyama.pal
+ao strength=0.68 radius=1.8 samples=24
+
+# Modular Arched Mossy Stone Viaduct Bridge Span (L = 12.0m along Z, Track deck at Y = 0.0)
+# Extends down to Y = -11.5m so stone piers plant solidly into the turquoise riverbed!
+# Showcases: CSG semicircular vault + Blender-style World-Space Box UV (.tex mossy stone) + baked AO + wn=1 coping
+
+tex mossy_stone ../textures/mossy_viaduct_stone.tex res=512 tile=1.5,1.5
+
+$span   = 12.0
+$w      = 3.40
+$arch_r = 4.35
+$arch_y = -5.40
+
+# ============================================================================
+# 1. Main CSG Arched Masonry Span (Seamless Box-UV Mossy Ashlar Stone!)
+# ============================================================================
+grp @viaduct_body 0,0,0 uv=box:0.65
+  csg mossy_stone 0,0,0
+    # Solid bridge spandrel & deep twin river piers (Y: -11.5 .. 0.0, Z: -6.0 .. +6.0)
+    add box mossy_stone 0,-11.5,0    $w,11.5,$span a=b
+    # Carve dramatic semicircular stone arch vault through the bridge along X!
+    sub cyl mossy_stone 0,$arch_y,0  $arch_r,$arch_r,$w+0.8 r=0,0,90 seg=28
+    sub box mossy_stone 0,-12.0,0    $w+0.8,6.6,$arch_r*2 a=b
+  end
+
+  # Flanking stone buttress cutwaters at both pier ends (Z = +-6.0m)
+  box mossy_stone 0,-11.5,-$span/2   $w+0.55,10.9,1.15 a=b m=z
+  # Low side masonry parapet walls framing the railway track (Y: 0.0 .. +0.675m)
+  box mossy_stone -$w/2+0.20,0,0     0.40,0.675,$span a=b m=x
+end
+
+# ============================================================================
+# 2. Limestone Cornice, Parapet Coping, Arch Voussoir Ring & Hanging Moss
+# ============================================================================
+grp @viaduct_trim 0,0,0
+  # Beveled limestone deck cornice belt running along both sides of the span
+  box stone_trim_grad -$w/2-0.06,-0.24,0  0.22,0.22,$span bev=0.025 wn=1 m=x grad=y:0.15..0.95
+  # Sunlit limestone parapet coping slabs on top of the low bridge walls (exact $span = zero joint overlap!)
+  box stone_trim_grad -$w/2+0.20,0.67,0   0.52,0.14,$span bev=0.022 wn=1 a=b m=x grad=y:0.20..0.98
+  # Pier capstones above the cutwater buttresses
+  box stone_trim_grad -($w/2+0.22),-0.58,-$span/2  0.34,0.20,1.28 bev=0.025 wn=1 m=xz grad=y:0.20..0.95
+
+  # Raised curved stone arch voussoir ring & proud keystone on both faces (X = +-1.74m)
+  grp 0,$arch_y,0
+    # Impost blocks at arch spring line (Z = +-4.60m)
+    box stone_trim_grad -$w/2-0.06,-0.08,4.64 0.24,0.44,0.76 bev=0.024 wn=1 m=xz grad=y:0.18..0.95
+    # Tightly interlocked beveled stone voussoirs around R=4.62 in YZ plane (tangent to arch!)
+    box stone_trim_grad -$w/2-0.04,0.78,4.54  0.22,1.16,0.58 r=-10,0,0 bev=0.020 wn=1 m=xz grad=y:0.20..0.94
+    box stone_trim_grad -$w/2-0.04,1.98,4.16  0.22,1.16,0.58 r=-25,0,0 bev=0.020 wn=1 m=xz grad=y:0.22..0.95
+    box stone_trim_grad -$w/2-0.04,3.06,3.44  0.22,1.16,0.58 r=-42,0,0 bev=0.020 wn=1 m=xz grad=y:0.24..0.96
+    box stone_trim_grad -$w/2-0.04,3.92,2.44  0.22,1.16,0.58 r=-58,0,0 bev=0.020 wn=1 m=xz grad=y:0.26..0.97
+    box stone_trim_grad -$w/2-0.04,4.46,1.22  0.22,1.16,0.58 r=-74,0,0 bev=0.020 wn=1 m=xz grad=y:0.28..0.98
+    # Proud tapered central keystone crowning the arch
+    box stone_trim_grad -$w/2-0.09,4.66,0     0.30,0.82,0.78 taper=1.0,1.20:y bev=0.024 wn=1 m=x grad=y:0.28..1.00
+  end
+
+  # Iron drainage scupper spouts under the cornice
+  cyl iron_dark -$w/2-0.18,-0.32,-3.2  0.045,0.045,0.34 r=0,0,90 seg=8 m=xz
+
+  # Subtle creeping countryside vine/moss tufts along the parapet ledge
+  rib grass_grad -$w/2-0.05,0.62,-2.2   0.18,0.03,0.75,0.12 r=180,0,6  seg=3 m=x grad=y:0.1..0.9
+  rib grass_grad -$w/2-0.05,0.62,2.8    0.16,0.03,0.65,0.10 r=180,0,-8 seg=3 m=x grad=y:0.1..0.9
+end

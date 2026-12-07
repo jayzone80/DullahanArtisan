@@ -1,0 +1,14 @@
+# Playful Countryside Kitsune / Fox Chirp-Yip (responds when you ring the bell near the Torii Shrine!)
+sfx fox_yip dur=.46 sr=44100 ch=2 norm=-1 seed=61
+
+grp t=0.02
+  osc tri 780 dur=.16 penv=0:620,0.05:1180,0.11:940,0.16:740:sm env=.008,.07,.2,.07 g=.72 | flt bp 1250 q=2.2
+  osc sin 1560 dur=.14 penv=0:1240,0.05:2360,0.14:1480:sm env=.01,.06,0,.06 g=.28
+end
+
+grp t=0.21
+  osc tri 860 dur=.18 penv=0:720,0.06:1320,0.13:1020,0.18:820:sm env=.008,.08,.2,.08 g=.68 | flt bp 1380 q=2.2
+  osc sin 1720 dur=.15 penv=0:1440,0.06:2640,0.15:1640:sm env=.01,.06,0,.07 g=.25
+end
+
+bus | flt hp 180 | rev .62 .24

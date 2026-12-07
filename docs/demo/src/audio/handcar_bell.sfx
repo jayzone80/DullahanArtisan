@@ -1,0 +1,9 @@
+# Gleaming Brass Handcar Bell (Clean Single Resonant Strike for Crisp Tap or Rhythmic Hold-Loop!)
+sfx handcar_bell dur=1.20 sr=44100 ch=2 norm=-1 seed=7
+
+# Bright crisp brass strike with shimmering harmonic overtones (no mud when retriggered rhythmically!)
+mod 1318 p=1:1:0.95,2.01:.62:.68,2.76:.42:.44,4.07:.26:.28,5.43:.16:.16 dur=1.15 env=.001,.48,.18,.62 g=.80
+osc sin 1318 dur=1.05 env=.001,.26,.22,.68 g=.34
+noi white dur=.016 env=.001,.007,0,.007 g=.22 | flt bp 5200 q=1.6
+
+bus | flt hp 180 | rev .42 .16

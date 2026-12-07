@@ -1,0 +1,12 @@
+# "Summer Breeze on the Natsuyama Line" — Nostalgic Solo Studio Ghibli Felt Concert Piano Piece
+# 84 BPM, 8 bars (4/4), warm F-major / D-minor Joe-Hisaishi-inspired rolling piano ballad with sustain bloom!
+sfx countryside_music bpm=84 bars=8 bpb=4 sr=32050 ch=2 loop=1 xfade=.06 curve=eqp norm=-1 seed=208
+use natsuyama.kit
+
+# Left hand: flowing legato sustain-pedal piano accompaniment (Fmaj7 -> C/E -> Dm7 -> Bbmaj7 -> Gm7 -> C9 -> Am7 -> C7)
+seq piano_left "F2:.5 C3:.5 A3:.5 C3:.5 F3:.5 A3:.5 C4:.5 A3:.5 E2:.5 C3:.5 G3:.5 C3:.5 E3:.5 G3:.5 C4:.5 G3:.5 D2:.5 A2:.5 F3:.5 A2:.5 D3:.5 F3:.5 A3:.5 F3:.5 Bb1:.5 F2:.5 D3:.5 F2:.5 Bb2:.5 D3:.5 F3:.5 D3:.5 G2:.5 D3:.5 Bb3:.5 D3:.5 G3:.5 Bb3:.5 D4:.5 Bb3:.5 C2:.5 G2:.5 E3:.5 G2:.5 Bb2:.5 D3:.5 E3:.5 G3:.5 A2:.5 E3:.5 C4:.5 E3:.5 D2:.5 A2:.5 F3:.5 A2:.5 G2:.5 D3:.5 Bb3:.5 D3:.5 C2:.5 G2:.5 E3:.5 G2:.5" gate=1.18 g=.52 pan=-.14 | rev .80 .32 pre=22
+
+# Right hand: singing, nostalgic Studio Ghibli felt piano melody with warm chordal harmonies!
+seq piano_melody "A4:.5 C5:.5 [F5,A4]:1.5 E5:.5 D5:1 C5:1 G4:1.5 A4:.5 [C5,E4]:1.5 G4:.5 F4:.5 A4:.5 [D5,F4]:1.5 C5:.5 A4:1 F4:1 [D4,Bb4]:1.5 F4:.5 [A4,D5]:1.5 C5:.5 [Bb4,D4]:1 A4:.5 G4:.5 F4:1 G4:1 [A4,E4]:1.5 G4:.5 [E4,C5]:1.5 D5:.5 [C5,E4]:1 A4:1 [F4,D5]:1.5 C5:.5 [Bb4,D4]:1 A4:.5 G4:.5 [G4,E4]:2" gate=1.12 g=.62 pan=.14 | rev .84 .36 pre=26
+
+bus | flt hp 34 | flt lp 5800 q=.65 | cmp -13 2.2 .015 .16 1.8

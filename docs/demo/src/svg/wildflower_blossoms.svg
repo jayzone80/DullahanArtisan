@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- 2x2 Botanical Japanese Summer Wildflower Atlas (128x128 per cell, zero bleed!) -->
+  <!-- Pure vector paths/ellipses, painterly Studio Ghibli petals & sunny stamens -->
+
+  <!-- CELL (0,0) [0..128, 0..128]: Crisp White Japanese Marguerite / Daisy -->
+  <g transform="translate(64,64)">
+    <!-- Soft cool-shadow back petals -->
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(18)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(54)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(90)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(126)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(162)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(198)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(234)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(270)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(306)"/>
+    <ellipse cx="0" cy="-30" rx="11" ry="22" fill="#e6eef4" transform="rotate(342)"/>
+    <!-- Bright ivory sunlit front petals -->
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(0)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(36)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(72)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(108)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(144)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(180)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(216)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(252)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(288)"/>
+    <ellipse cx="0" cy="-29" rx="10" ry="21" fill="#fffdf6" transform="rotate(324)"/>
+    <!-- Golden daisy pollen center -->
+    <circle cx="0" cy="0" r="16" fill="#e89c1e"/>
+    <circle cx="-1" cy="-2" r="12.5" fill="#ffd23f"/>
+    <circle cx="-4" cy="-5" r="5" fill="#fff09c"/>
+  </g>
+
+  <!-- CELL (1,0) [128..256, 0..128]: Sakura-Pink Japanese Cosmos Blossom -->
+  <g transform="translate(192,64)">
+    <!-- 8 broad fluted cosmos petals (warm rose-pink to soft blush rim) -->
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f06e8c" transform="rotate(0)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f78ca6" transform="rotate(45)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f06e8c" transform="rotate(90)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f78ca6" transform="rotate(135)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f06e8c" transform="rotate(180)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f78ca6" transform="rotate(225)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f06e8c" transform="rotate(270)"/>
+    <path d="M0,-6 C-12,-20 -15,-44 -6,-51 C-2,-47 2,-47 6,-51 C15,-44 12,-20 0,-6 Z" fill="#f78ca6" transform="rotate(315)"/>
+    <!-- Delicate petal blush highlights -->
+    <ellipse cx="0" cy="-32" rx="6" ry="14" fill="#ffb8c9" transform="rotate(0)"/>
+    <ellipse cx="0" cy="-32" rx="6" ry="14" fill="#ffb8c9" transform="rotate(90)"/>
+    <ellipse cx="0" cy="-32" rx="6" ry="14" fill="#ffb8c9" transform="rotate(180)"/>
+    <ellipse cx="0" cy="-32" rx="6" ry="14" fill="#ffb8c9" transform="rotate(270)"/>
+    <!-- Deep rose inner ring & sunny golden stamen -->
+    <circle cx="0" cy="0" r="15" fill="#d9446c"/>
+    <circle cx="0" cy="0" r="11" fill="#ffca38"/>
+    <circle cx="-3" cy="-3" r="4.5" fill="#fff29e"/>
+  </g>
+
+  <!-- CELL (0,1) [0..128, 128..256]: Sunny Golden Meadow Buttercup / Nanohana -->
+  <g transform="translate(64,192)">
+    <!-- 5 lush rounded golden buttercup petals -->
+    <path d="M0,-4 C-18,-14 -24,-40 -10,-50 C0,-54 10,-54 10,-50 C24,-40 18,-14 0,-4 Z" fill="#f6b91e" transform="rotate(0)"/>
+    <path d="M0,-4 C-18,-14 -24,-40 -10,-50 C0,-54 10,-54 10,-50 C24,-40 18,-14 0,-4 Z" fill="#ffd43b" transform="rotate(72)"/>
+    <path d="M0,-4 C-18,-14 -24,-40 -10,-50 C0,-54 10,-54 10,-50 C24,-40 18,-14 0,-4 Z" fill="#f6b91e" transform="rotate(144)"/>
+    <path d="M0,-4 C-18,-14 -24,-40 -10,-50 C0,-54 10,-54 10,-50 C24,-40 18,-14 0,-4 Z" fill="#ffd43b" transform="rotate(216)"/>
+    <path d="M0,-4 C-18,-14 -24,-40 -10,-50 C0,-54 10,-54 10,-50 C24,-40 18,-14 0,-4 Z" fill="#f6b91e" transform="rotate(288)"/>
+    <!-- Bright butter-yellow inner cup glow -->
+    <circle cx="0" cy="-26" r="10" fill="#ffea78" transform="rotate(0)"/>
+    <circle cx="0" cy="-26" r="10" fill="#ffea78" transform="rotate(72)"/>
+    <circle cx="0" cy="-26" r="10" fill="#ffea78" transform="rotate(144)"/>
+    <circle cx="0" cy="-26" r="10" fill="#ffea78" transform="rotate(216)"/>
+    <circle cx="0" cy="-26" r="10" fill="#ffea78" transform="rotate(288)"/>
+    <!-- Warm amber-green center & pollen crown -->
+    <circle cx="0" cy="0" r="13" fill="#c97414"/>
+    <circle cx="0" cy="0" r="8" fill="#82a82e"/>
+    <circle cx="-2" cy="-2" r="3.5" fill="#fff294"/>
+  </g>
+
+  <!-- CELL (1,1) [128..256, 128..256]: Sky-Blue Japanese Speedwell / Forget-Me-Not -->
+  <g transform="translate(192,192)">
+    <!-- 5 delicate rounded cerulean-periwinkle petals -->
+    <path d="M0,-4 C-17,-14 -22,-38 -9,-48 C0,-52 9,-52 9,-48 C22,-38 17,-14 0,-4 Z" fill="#5b9cf2" transform="rotate(18)"/>
+    <path d="M0,-4 C-17,-14 -22,-38 -9,-48 C0,-52 9,-52 9,-48 C22,-38 17,-14 0,-4 Z" fill="#7cb6ff" transform="rotate(90)"/>
+    <path d="M0,-4 C-17,-14 -22,-38 -9,-48 C0,-52 9,-52 9,-48 C22,-38 17,-14 0,-4 Z" fill="#5b9cf2" transform="rotate(162)"/>
+    <path d="M0,-4 C-17,-14 -22,-38 -9,-48 C0,-52 9,-52 9,-48 C22,-38 17,-14 0,-4 Z" fill="#7cb6ff" transform="rotate(234)"/>
+    <path d="M0,-4 C-17,-14 -22,-38 -9,-48 C0,-52 9,-52 9,-48 C22,-38 17,-14 0,-4 Z" fill="#5b9cf2" transform="rotate(306)"/>
+    <!-- Luminous sky-white petal highlights -->
+    <circle cx="0" cy="-26" r="9.5" fill="#b8d9ff" transform="rotate(18)"/>
+    <circle cx="0" cy="-26" r="9.5" fill="#b8d9ff" transform="rotate(90)"/>
+    <circle cx="0" cy="-26" r="9.5" fill="#b8d9ff" transform="rotate(162)"/>
+    <circle cx="0" cy="-26" r="9.5" fill="#b8d9ff" transform="rotate(234)"/>
+    <circle cx="0" cy="-26" r="9.5" fill="#b8d9ff" transform="rotate(306)"/>
+    <!-- Crisp white eye & sunny gold center -->
+    <circle cx="0" cy="0" r="14" fill="#ffffff"/>
+    <circle cx="0" cy="0" r="8.5" fill="#ffd13d"/>
+    <circle cx="-2" cy="-2" r="3" fill="#fff5a8"/>
+  </g>
+</svg>

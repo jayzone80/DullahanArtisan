@@ -1,0 +1,10 @@
+pal ../natsuyama.pal
+ao strength=0.70 radius=1.0 samples=20
+
+# Sculpted Painterly Studio Ghibli Granite Boulder (Surface-Nets SDF with natural rounded stone ledges!)
+sdf @boulder res=24 sm=1
+  box rock_grad  0.00,0.28,0.00   1.48,0.86,1.18 r=6,14,-8    k=0.22
+  box rock_grad  0.54,0.18,0.28   0.92,0.62,0.82 r=-10,-22,12 k=0.22
+  box rock_grad -0.52,0.20,-0.24  0.96,0.64,0.88 r=12,28,-6   k=0.22
+  ell rock_grad  0.04,0.52,-0.10  0.68,0.34,0.54              k=0.20
+end

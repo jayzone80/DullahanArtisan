@@ -1,0 +1,12 @@
+# Iconic Japanese Rural Railroad Crossing Bell (Original Lush Resonant Tone, Crisp 0.52s Fumikiri Spacing!)
+sfx crossing_ding dur=1.04 sr=44100 ch=2 loop=1 xfade=.04 curve=eqp norm=-1 seed=12
+
+# Strike 1 (t=0.00) — exact lush dual-tone Japanese fumikiri bell
+mod 710 t=0.00 p=1:1:.46,2.04:.55:.30,2.98:.32:.18,4.12:.18:.10 dur=.66 env=.001,.28,.12,.34 g=.65
+mod 762 t=0.00 p=1:1:.44,2.02:.52:.28,3.01:.30:.16,4.08:.16:.09 dur=.66 env=.001,.26,.10,.32 g=.55
+
+# Strike 2 (t=0.52) — brisk authentic 115 BPM fumikiri cadence!
+mod 710 t=0.52 p=1:1:.46,2.04:.55:.30,2.98:.32:.18,4.12:.18:.10 dur=.66 env=.001,.28,.12,.34 g=.65
+mod 762 t=0.52 p=1:1:.44,2.02:.52:.28,3.01:.30:.16,4.08:.16:.09 dur=.66 env=.001,.26,.10,.32 g=.55
+
+bus | flt hp 140 | rev .55 .22

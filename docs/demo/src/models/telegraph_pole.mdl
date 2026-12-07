@@ -1,0 +1,29 @@
+pal ../natsuyama.pal
+ao strength=0.60 radius=0.9 samples=20
+
+# Classic Japanese Countryside Wooden Telegraph / Utility Pole
+# Exports wire_l, wire_r, wire_c sockets for automatic Three.js catenary powerline draping!
+
+# Slightly tapered weathered cedar pole (extends -1.0m underground so it never floats on hillsides)
+cyl bark_grad 0,-1.0,0  0.16,0.10,8.20 seg=10 a=b grad=y:0.05..0.92
+# Concrete collar base
+cyl stone_trim_grad 0,-0.4,0 0.22,0.19,0.75 seg=8 a=b bev=0.015 wn=1 grad=y:0.15..0.85
+
+# Upper & lower wooden crossarms with iron diagonal braces
+grp 0,6.65,0
+  box wood_grad 0,0,0      1.85,0.11,0.11 bev=0.012 wn=1 grad=y:0.2..0.9
+  box wood_grad 0,-0.62,0  1.45,0.10,0.10 bev=0.012 wn=1 grad=y:0.2..0.9
+  # Iron diagonal knee straps
+  box iron_dark -0.34,-0.22,0.06  0.66,0.035,0.025 r=0,0,36  m=x
+  box iron_dark -0.28,-0.80,0.06  0.54,0.035,0.025 r=0,0,36  m=x
+  # White ceramic insulators perched on pins
+  cyl iron_dark     -0.76,0.06,0  0.018,0.018,0.12 seg=6 a=b m=x
+  cyl ceramic_white -0.76,0.14,0  0.048,0.038,0.09 seg=10 a=b bev=0.010 wn=1 m=x
+  cyl iron_dark     -0.56,-0.56,0 0.018,0.018,0.12 seg=6 a=b m=x
+  cyl ceramic_white -0.56,-0.48,0 0.046,0.036,0.09 seg=10 a=b bev=0.010 wn=1 m=x
+end
+
+# Wire attachment sockets for sagging catenary cables in Three.js!
+socket wire_l  -0.76,6.84,0
+socket wire_r   0.76,6.84,0
+socket wire_c   0.56,6.22,0

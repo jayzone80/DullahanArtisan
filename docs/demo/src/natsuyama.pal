@@ -1,0 +1,76 @@
+# Natsuyama Railway — Ghibli Japanese Summer Countryside Shared PBR + Multi-Cell Gradient Palette
+# 10x8 grid @ 16px = 160x128px smooth gradient atlas (~2 KB PNG)
+grid 10x8@16 bg=#6aa8dc
+
+# --- Multi-Cell Smooth Gradients (auto +Y or grad=...) ---
+# Lush summer deciduous foliage: deep shaded forest -> rich Ghibli emerald -> sunlit warm lime
+canopy_summer   #1e522c>#428e34>#9fd44a    0.88>0.68  0.00  -  1.0  span=3
+# Warm sunlit golden-green hillside trees (right ridge accent)
+canopy_gold     #3f6022>#82a62e>#f0c848    0.86>0.66  0.00  -  1.0  span=3
+# Warm maple/autumn accent near hillside shrine
+canopy_autumn   #6e2618>#cc5224>#f6be42    0.86>0.66  0.00  -  1.0  span=3
+# Towering Ghibli cumulus clouds: cool periwinkle underside -> luminous sky-white -> warm sunlit cream
+# Gentle sub-bloom self-illumination keeps cloud shadows airy blue-lavender rather than muddy gray!
+cloud_grad      #93aad8>#dae6f8>#fffdf4    0.96>0.90  0.00  #485e8c*0.42>#9ab4de*0.58>#fffbf0*0.72  1.0  span=3
+
+# Tall Japanese cypress / cedar: deep cool spruce -> rich pine -> sunlit sage
+cypress_grad    #163d34>#2d704a>#6eb46a    0.88>0.72  0.00  -  1.0  span=2
+# Sunlit meadow grass & trackside tufts
+grass_grad      #2a5c24>#569834>#9cd04e    0.90>0.74  0.00  -  1.0  span=2
+# Tree trunks & telegraph poles
+bark_grad       #342216>#603e26>#8e6442    0.94>0.82  0.00  -  1.0  span=2
+# Handcar & station honey-cedar timber
+wood_grad       #4a2f1d>#825432>#b8804e    0.84>0.68  0.00  -  1.0  span=2
+# Weathered mossy countryside rocks
+rock_grad       #444c54>#747e86>#b8bec2    0.94>0.78  0.00  -  1.0  span=2
+# Stone coping, arch voussoirs & platform curb
+stone_trim_grad #5c5a52>#969184>#d4cec0    0.90>0.76  0.00  -  1.0  span=2
+# Vermilion torii shrine lacquer
+torii_red_grad  #8a1e18>#d43424>#f05638    0.72>0.54  0.00  -  1.0  span=2
+# Rural Japanese slate roof tiles
+roof_slate_grad #2c3846>#485c70>#7890a6    0.82>0.66  0.00  -  1.0  span=2
+# Warm terracotta cottage roof
+roof_terra_grad #763424>#b45436>#dc7e4e    0.84>0.68  0.00  -  1.0  span=2
+# Sunlit cottage stucco plaster
+plaster_grad    #c8bca8>#e8dfd0>#fbf7ee    0.90>0.82  0.00  -  1.0  span=2
+# Kitsune / red fox sunlit fur
+fox_fur_grad    #a64218>#de6824>#f29a44    0.86>0.74  0.00  -  1.0  span=2
+# Warm HDR paper & glass lanterns (blooms softly in Three.js!)
+lantern_glow    #ff8824>#ffd85c>#fff6cc    0.28       0.00  #ff7816*1.6>#ffd654*3.2>#fff4c0*4.6  1.0  span=2
+# Warm gravel ballast & earth bank
+soil_grad       #4a3724>#806242>#b49266    0.94>0.84  0.00  -  1.0  span=2
+
+# --- Flat PBR Swatches (for .tex brick/stone baking, terrain splats, iron/brass & flowers) ---
+brick_a         #b44d34    0.86  0.00  -
+brick_b         #cc623e    0.84  0.00  -
+brick_c         #963e2c    0.88  0.00  -
+brick_ochre     #d08248    0.85  0.00  -
+mortar_warm     #bfb4a0    0.96  0.00  -
+
+stone_a         #7f847c    0.90  0.00  -
+stone_b         #9a9e94    0.88  0.00  -
+stone_c         #666c68    0.92  0.00  -
+stone_light     #b6b8ae    0.86  0.00  -
+mortar_moss     #424a38    0.96  0.00  -
+
+iron_dark       #2d323a    0.42  0.86  -
+steel_rail      #7c8692    0.30  0.94  -
+brass_bright    #dfb04c    0.26  0.94  -
+ceramic_white   #eef2f4    0.28  0.00  -
+paint_yellow    #f2c430    0.58  0.00  -
+paint_black     #22252a    0.66  0.00  -
+signal_red      #ff3a28    0.24  0.00  #ff2414*4.5
+
+flower_white    #faf6ea    0.72  0.00  -
+flower_gold     #f4ca3e    0.70  0.00  -
+flower_coral    #ee6a5c    0.72  0.00  -
+flower_sky      #7ab8f0    0.72  0.00  -
+fox_cream       #f4e8d2    0.84  0.00  -
+fox_dark        #2b221e    0.82  0.00  -
+glass_clear     #cceeff5a  0.10  0.05  -
+
+# Terrain biome splat colors (sunny Ghibli river sand, vibrant meadow, warm cliff, misty highland)
+ter_sand        #c8b68c    0.94  0.00  -
+ter_meadow      #62a43c    0.90  0.00  -
+ter_cliff       #6c7668    0.92  0.00  -
+ter_hill        #4a8a44    0.90  0.00  -

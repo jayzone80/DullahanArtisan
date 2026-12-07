@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Studio Ghibli Botanical Leaf-Branch Cluster (38 crisp pointed leaves on delicate twigs!) -->
+  <!-- Neutral luminance hierarchy so Three.js Ghibli foliage shader tints into Emerald / Gold / Autumn! -->
+  <g fill="none" stroke="#6d7668" stroke-width="4" stroke-linecap="round">
+    <path d="M128 228 Q126 168 128 96"/>
+    <path d="M127 176 Q88 152 50 132"/>
+    <path d="M128 168 Q168 144 206 124"/>
+    <path d="M128 134 Q96 100 68 72"/>
+    <path d="M128 130 Q162 96 190 68"/>
+  </g>
+  <!-- Shadowed inner botanical leaf sprays (dense core with crisp natural leaf silhouettes) -->
+  <g fill="#9fae9a">
+    <path d="M128 120 Q158 126 164 156 Q134 166 128 120 Z"/>
+    <path d="M128 120 Q98 126 92 156 Q122 166 128 120 Z"/>
+    <path d="M128 154 Q164 158 172 188 Q138 198 128 154 Z"/>
+    <path d="M128 154 Q92 158 84 188 Q118 198 128 154 Z"/>
+    <path d="M128 84 Q158 96 154 128 Q124 124 128 84 Z"/>
+    <path d="M128 84 Q98 96 102 128 Q132 124 128 84 Z"/>
+    <path d="M76 130 Q104 114 114 144 Q86 160 76 130 Z"/>
+    <path d="M180 130 Q152 114 142 144 Q170 160 180 130 Z"/>
+  </g>
+  <!-- Mid-tone crisp pointed botanical leaves fanning naturally along every branch -->
+  <g fill="#cdd8c6">
+    <!-- Left branch leaves -->
+    <path d="M30 124 Q58 106 82 128 Q56 146 30 124 Z"/>
+    <path d="M40 156 Q68 134 94 152 Q70 174 40 156 Z"/>
+    <path d="M58 188 Q86 164 112 180 Q88 204 58 188 Z"/>
+    <path d="M44 96 Q76 86 96 112 Q66 124 44 96 Z"/>
+    <!-- Right branch leaves -->
+    <path d="M226 122 Q198 104 174 126 Q200 144 226 122 Z"/>
+    <path d="M216 154 Q188 132 162 150 Q186 172 216 154 Z"/>
+    <path d="M198 186 Q170 162 144 178 Q168 202 198 186 Z"/>
+    <path d="M212 94 Q180 84 160 110 Q190 122 212 94 Z"/>
+    <!-- Upper-left & upper-right branch leaves -->
+    <path d="M56 64 Q90 56 106 86 Q74 96 56 64 Z"/>
+    <path d="M84 42 Q114 48 118 82 Q88 78 84 42 Z"/>
+    <path d="M200 62 Q166 54 150 84 Q182 94 200 62 Z"/>
+    <path d="M172 40 Q142 46 138 80 Q168 76 172 40 Z"/>
+    <!-- Crown & lower cluster leaves -->
+    <path d="M128 24 Q148 52 128 82 Q108 52 128 24 Z"/>
+    <path d="M128 168 Q152 194 128 222 Q104 194 128 168 Z"/>
+    <path d="M88 208 Q114 186 126 212 Q102 228 88 208 Z"/>
+    <path d="M168 208 Q142 186 130 212 Q154 228 168 208 Z"/>
+  </g>
+  <!-- Crisp sunlit outer leaf blades (gives that airy, painterly Studio Ghibli edge silhouette!) -->
+  <g fill="#f1f6ec">
+    <path d="M18 110 Q44 98 62 118 Q38 130 18 110 Z"/>
+    <path d="M238 108 Q212 96 194 116 Q218 128 238 108 Z"/>
+    <path d="M24 146 Q52 132 70 150 Q44 164 24 146 Z"/>
+    <path d="M232 144 Q204 130 186 148 Q212 162 232 144 Z"/>
+    <path d="M44 74 Q74 68 88 92 Q58 98 44 74 Z"/>
+    <path d="M212 72 Q182 66 168 90 Q198 96 212 72 Z"/>
+    <path d="M74 34 Q102 36 108 64 Q80 62 74 34 Z"/>
+    <path d="M182 32 Q154 34 148 62 Q176 60 182 32 Z"/>
+    <path d="M108 16 Q130 34 122 60 Q100 44 108 16 Z"/>
+    <path d="M148 16 Q126 34 134 60 Q156 44 148 16 Z"/>
+    <!-- Dappled interior sunlit leaf highlights -->
+    <path d="M128 74 Q146 96 128 122 Q110 96 128 74 Z"/>
+    <path d="M90 116 Q116 106 122 132 Q96 142 90 116 Z"/>
+    <path d="M166 116 Q140 106 134 132 Q160 142 166 116 Z"/>
+    <path d="M96 154 Q122 142 126 168 Q100 178 96 154 Z"/>
+    <path d="M160 154 Q134 142 130 168 Q156 178 160 154 Z"/>
+  </g>
+  <!-- Bright sunlit tip accents -->
+  <g fill="#ffffff">
+    <path d="M128 32 Q138 48 128 66 Q118 48 128 32 Z"/>
+    <path d="M84 52 Q98 62 96 80 Q80 70 84 52 Z"/>
+    <path d="M172 50 Q158 60 160 78 Q176 68 172 50 Z"/>
+    <path d="M54 114 Q74 108 82 124 Q62 130 54 114 Z"/>
+    <path d="M202 112 Q182 106 174 122 Q194 128 202 112 Z"/>
+    <path d="M128 96 Q140 112 128 128 Q116 112 128 96 Z"/>
+  </g>
+</svg>

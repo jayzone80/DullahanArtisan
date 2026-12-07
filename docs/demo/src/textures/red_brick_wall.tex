@@ -1,0 +1,19 @@
+# Natsuyama Countryside Red Brick Retaining Wall (Seamless 512/1K PBR Albedo + Normal + Height + ORM)
+tex red_brick_wall size=512 tile=2,2 depth=0.14 wrap=xy normal=gl ao_rad=0.12 ao_str=1.12 vary=0.07 seed=108
+pal ../natsuyama.pal
+
+# Classic running-bond warm terracotta brick courses with earthy ochre highlights
+stones rows=10 cols=5 mats=brick_a,brick_b,brick_c,brick_a,brick_ochre mortar=mortar_warm gap=0.025 bev=0.018 h=0.068..0.094 tilt=1.8 stagger=0.5 jx=0.05 jy=0.03 vary=0.12 seed=108
+
+# Kiln clay texture & sandy mortar grain
+grain  scale=22 amp=0.068 rough=0.08 bump=0.0032 mask=high seed=17
+grain  scale=44 amp=0.042 rough=0.05 bump=0.0018 mask=all  seed=31
+
+# Sunlit chipped terracotta edge highlights on brick chamfers
+edge   #ebb690 str=0.46 thresh=0.14 chip=0.34 rough=0.82 bump=-0.0032 scale=18 seed=43
+
+# Earthy crevice darkening inside mortar joints
+cavity #3f352b str=0.56 depth=0.36 rough=0.96
+
+# Lush Japanese countryside moss creeping into mortar ledges
+moss   #48782e alt=#7ca63e str=0.78 cov=0.28 up=0.84 cav=0.86 rough=0.94 bump=0.0055 scale=6 seed=59

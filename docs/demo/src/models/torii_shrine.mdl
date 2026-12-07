@@ -1,0 +1,51 @@
+pal ../natsuyama.pal
+ao strength=0.68 radius=1.5 samples=24
+
+# Hillside Vermilion Torii Gate, Mossy Stone Steps & Twin Glowing Tōrō Stone Lanterns
+# Showcases: curved bend= kasagi beam, SVG decal shrine plaque, HDR lantern glow + sockets, baked AO
+
+# Mossy stone terraced platform & steps (buried -1.6m below so it seats cleanly on the shrine knoll!)
+grp @shrine_base 0,0,0
+  box stone_trim_grad 0,-1.6,0     5.2,1.82,4.4 bev=0.04 wn=1 a=b grad=y:0.15..0.90
+  box stone_trim_grad 0,-0.4,2.45  2.8,0.62,0.75 bev=0.03 wn=1 a=b grad=y:0.18..0.92
+  box stone_trim_grad 0,-0.4,3.15  2.8,0.38,0.75 bev=0.03 wn=1 a=b grad=y:0.18..0.92
+end
+
+# Iconic Vermilion Torii Gate (facing +Z toward the railway!)
+grp @torii 0,0.22,0
+  # Dark stone column footings (Kamebara)
+  cyl rock_grad      -1.45,0,0     0.28,0.23,0.42 seg=12 a=b bev=0.02 wn=1 m=x grad=y:0.15..0.85
+  # Slightly inward-leaning vermilion pillars (Hashira)
+  cyl torii_red_grad -1.42,0.36,0  0.18,0.15,3.55 r=0,0,-2.5 seg=14 a=b m=x grad=y:0.10..0.95
+  # Lower tie beam (Nuki) piercing through both pillars + dark wedges
+  box torii_red_grad  0,3.18,0     4.25,0.24,0.18 bev=0.018 wn=1 grad=y:0.18..0.95
+  box iron_dark      -1.35,3.18,0  0.26,0.32,0.24 bev=0.010 wn=1 m=x
+  # Central vertical strut (Gakuzuka) + SVG Shrine Plaque Decal!
+  box torii_red_grad  0,3.52,0     0.28,0.68,0.18 bev=0.014 wn=1 grad=y:0.15..0.90
+  box iron_dark       0,3.50,0.11  0.54,0.52,0.05 bev=0.008 wn=1
+  decal @ema ../svg/shrine_ema.svg 0,3.50,0.145 0.48,0.46 res=128 alpha=blend
+
+  # Graceful upward-curving Kasagi & Shimaki top lintel (`bend=`!)
+  box torii_red_grad  0,3.88,0     4.75,0.20,0.36 bev=0.022 wn=1 bend=16:x:y grad=y:0.18..0.98
+  box iron_dark       0,4.08,0     5.05,0.16,0.48 bev=0.022 wn=1 bend=18:x:y
+end
+
+# Reusable Carved Stone Tōrō Lantern macro (HDR glowing fire-box!)
+def stone_toro
+  cyl stone_trim_grad 0,0,0     0.38,0.30,0.24 seg=6 a=b bev=0.015 wn=1 grad=y:0.15..0.85
+  cyl stone_trim_grad 0,0.22,0  0.16,0.14,0.82 seg=8 a=b grad=y:0.15..0.88
+  cyl stone_trim_grad 0,1.02,0  0.34,0.22,0.18 seg=6 a=b bev=0.015 wn=1 grad=y:0.20..0.92
+  # Glowing warm HDR lantern core framed by 4 tiny stone corner posts
+  box lantern_glow    0,1.20,0  0.22,0.32,0.22 a=b grad=y:0.15..0.95
+  box stone_trim_grad -0.13,1.20,0.13 0.055,0.34,0.055 a=b m=xz grad=y:0.2..0.9
+  # Sweeping hexagonal stone umbrella roof (Kasa) + lotus finial (Hōju)
+  cyl stone_trim_grad 0,1.52,0  0.52,0.12,0.30 seg=6 a=b bev=0.018 wn=1 grad=y:0.20..0.98
+  ico stone_trim_grad 0,1.88,0  0.095 sub=1 sm=1 grad=y:0.3..1.0
+end
+
+use @toro_l stone_toro -2.15,0.22,1.55
+use @toro_r stone_toro  2.15,0.22,1.55
+
+socket lantern_l  -2.15,1.58,1.55
+socket lantern_r   2.15,1.58,1.55
+socket fox_spot    1.65,0.22,-0.85

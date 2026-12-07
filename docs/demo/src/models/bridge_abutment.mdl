@@ -1,0 +1,35 @@
+pal ../natsuyama.pal
+ao strength=0.68 radius=1.8 samples=24
+
+# Monumental Static Mossy Stone Bridge Abutment & Flared Wing-Walls!
+# Anchors both ends of the Curved Stone Viaduct cleanly into the graded riverbank & hillside.
+# Local +Z points OUT onto the bridge span; local -Z buries solidly into the land embankment!
+
+tex mossy_stone ../textures/mossy_viaduct_stone.tex res=512 tile=1.5,1.5
+
+# Heavy solid stone abutment pier + flared embankment retaining wing-walls (Box-UV seamless masonry!)
+grp @abutment_masonry 0,0,0 uv=box:0.65
+  # Solid central pier block supporting the track entry (Z: -4.2 .. +0.8, Y: -11.5 .. 0.0)
+  box mossy_stone  0,-11.5,-1.7   3.90,11.5,5.0  a=b
+  # Massive flanking stone turret piers at the bridge portal (Z = +0.15)
+  box mossy_stone -2.05,-11.5,0.15 1.15,12.45,1.45 a=b m=x
+  # Flared retaining wing-walls angling gracefully back into the grassy hillside!
+  box mossy_stone -2.75,-7.5,-2.8  0.85,8.25,4.6  r=0,-26,0 a=b
+  box mossy_stone  2.75,-7.5,-2.8  0.85,8.25,4.6  r=0,26,0 a=b
+  # Continuation of the low bridge parapet walls meeting the abutment turrets
+  box mossy_stone -1.50,0,-1.8     0.46,0.72,3.6  a=b m=x
+end
+
+# Sunlit beveled limestone portal capstones, cornice belts & flared wing-wall coping!
+grp @abutment_trim 0,0,0
+  # Monumental stepped limestone turret capstones flanking the bridge entrance
+  box stone_trim_grad -2.05,0.95,0.15  1.38,0.22,1.68 bev=0.028 wn=1 a=b m=x grad=y:0.20..0.98
+  box stone_trim_grad -2.05,1.17,0.15  1.06,0.16,1.36 bev=0.024 wn=1 a=b m=x grad=y:0.25..1.00
+  # Cornice belt tying into the viaduct cornice
+  box stone_trim_grad -2.05,-0.24,-1.7 0.28,0.24,4.9  bev=0.025 wn=1 m=x grad=y:0.15..0.95
+  # Parapet coping
+  box stone_trim_grad -1.50,0.72,-1.8  0.58,0.14,3.7  bev=0.022 wn=1 a=b m=x grad=y:0.20..0.98
+  # Flared wing-wall stone coping slabs
+  box stone_trim_grad -2.75,0.75,-2.8  1.02,0.18,4.75 r=0,-26,0 bev=0.024 wn=1 a=b grad=y:0.20..0.98
+  box stone_trim_grad  2.75,0.75,-2.8  1.02,0.18,4.75 r=0,26,0 bev=0.024 wn=1 a=b grad=y:0.20..0.98
+end

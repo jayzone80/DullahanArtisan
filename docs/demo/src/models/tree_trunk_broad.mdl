@@ -1,0 +1,25 @@
+pal ../natsuyama.pal
+ao strength=0.62 radius=1.2 samples=20
+
+# Smooth Sculpted Organic Broadleaf Ghibli Tree Trunk & Forking Boughs (sm=1, curved Catmull-Rom splines!)
+grp @trunk 0,0,0 grad=y:0.0..0.95
+  # Gracefully curving, organically tapering main trunk
+  lof bark_grad 0,0,0 0:-0.6:0/.42:.40,0.04:0.6:0.02/.29:.28,0.14:1.8:0.06/.23:.22,0.08:3.1:-0.04/.18:.18 seg=14 curve=catmull sub=4 sm=1
+  # Organic flared roots gripping the hillside earth smoothly
+  lof bark_grad 0,0,0 0.05:0.45:0.05/.18:.18,0.28:0.08:0.20/.13:.12,0.56:-0.32:0.36/.06:.06 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 -0.05:0.45:0.04/.17:.17,-0.26:0.06:0.24/.12:.11,-0.54:-0.32:0.42/.06:.06 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 0.02:0.45:-0.06/.18:.18,0.06:0.08:-0.30/.13:.12,0.10:-0.32:-0.58/.06:.06 seg=10 curve=catmull sub=3 sm=1
+  # 5 Sweeping organic upper boughs supporting lush Ghibli leaf clouds
+  lof bark_grad 0,0,0 0.08:2.45:-0.02/.15:.15,0.65:3.20:0.36/.10:.10,1.25:3.85:0.65/.05:.05 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 0.06:2.55:-0.02/.15:.15,-0.62:3.30:0.32/.10:.10,-1.18:3.92:0.54/.05:.05 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 0.08:2.60:-0.04/.14:.14,0.28:3.35:-0.62/.09:.09,0.52:3.98:-1.12/.05:.05 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 0.06:2.75:-0.03/.14:.14,-0.44:3.48:-0.52/.09:.09,-0.88:4.05:-0.92/.05:.05 seg=10 curve=catmull sub=3 sm=1
+  lof bark_grad 0,0,0 0.08:2.95:-0.04/.14:.14,0.04:3.85:0.04/.09:.09,0.02:4.65:0.08/.05:.05 seg=10 curve=catmull sub=3 sm=1
+end
+
+socket lobe_top   0.04,4.95,0.08
+socket lobe_a     1.22,4.05,0.62
+socket lobe_b    -1.15,4.12,0.52
+socket lobe_c     0.55,4.15,-1.08
+socket lobe_d    -0.86,4.18,-0.88
+socket lobe_mid   0.06,4.20,0.02

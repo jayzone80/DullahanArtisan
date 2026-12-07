@@ -1,0 +1,115 @@
+pal ../natsuyama.pal
+ao strength=0.68 radius=1.5 samples=24
+
+# Natsuyama Countryside Train Station ("なつやま")
+# Mossy PBR stone platform (uv=box), timber shelter canopy, waiting bench, SVG signboard decal, HDR lantern
+# Front platform edge faces +Z (towards the railway track!)
+
+tex mossy_stone ../textures/mossy_viaduct_stone.tex res=512 tile=1.4,1.4
+
+$plat_w = 11.4
+$plat_d = 4.2
+$plat_h = 0.86
+
+# ============================================================================
+# 1. Mossy Stone Platform & Side Steps (World-Space Box UV PBR Stone!)
+# ============================================================================
+grp @platform 0,0,0 uv=box:0.80
+  # Main raised platform body extending 1.6m below Y=0 so it seats solidly into gentle slopes
+  box mossy_stone 0,-1.6,0          $plat_w,$plat_h+1.6,$plat_d a=b
+  # Access stair masonry wing on the left (-X)
+  box mossy_stone -6.4,-1.6,-0.2    1.6,1.6+0.62,2.0 a=b
+  box mossy_stone -7.1,-1.6,-0.2    0.9,1.6+0.34,2.0 a=b
+end
+
+# Beveled sunlit limestone coping slabs framing the platform edge & steps
+grp @platform_trim 0,0,0
+  box stone_trim_grad  0,$plat_h,1.88       $plat_w+0.18,0.12,0.56 bev=0.018 wn=1 a=b grad=y:0.20..0.95
+  box stone_trim_grad  0,$plat_h,-1.88      $plat_w+0.18,0.12,0.56 bev=0.018 wn=1 a=b grad=y:0.20..0.95
+  box stone_trim_grad  0,$plat_h,0          $plat_w-0.10,0.09,3.30 bev=0.012 wn=1 a=b grad=y:0.35..0.90
+  # Step treads
+  box stone_trim_grad -6.15,0.62,-0.2       0.55,0.08,2.10 bev=0.014 wn=1 a=b grad=y:0.25..0.95
+  box stone_trim_grad -6.70,0.34,-0.2       0.55,0.08,2.10 bev=0.014 wn=1 a=b grad=y:0.25..0.95
+  box stone_trim_grad -7.25,0.08,-0.2       0.55,0.08,2.10 bev=0.014 wn=1 a=b grad=y:0.25..0.95
+  # Classic subtle painted yellow safety stripe along platform front curb
+  box paint_yellow     0,$plat_h+0.122,1.68 $plat_w-0.8,0.014,0.14 bev=0.004 a=b
+end
+
+# ============================================================================
+# 2. Weathered Timber Canopy Shelter & Sloped Japanese Slate Roof
+# ============================================================================
+grp @canopy 0.4,$plat_h+0.09,-0.35
+  # 4 sturdy cedar timber columns on stone footings
+  box stone_trim_grad -2.55,0,0.95   0.32,0.22,0.32 bev=0.018 wn=1 a=b m=xz grad=y:0.15..0.85
+  box wood_grad       -2.55,0.20,0.95 0.22,2.55,0.22 bev=0.016 wn=1 a=b m=x  grad=y:0.15..0.90
+  box wood_grad       -2.55,0.20,-0.95 0.22,2.25,0.22 bev=0.016 wn=1 a=b m=x grad=y:0.15..0.90
+  # Diagonal timber knee braces
+  box wood_grad       -2.20,2.40,0.95  0.64,0.11,0.11 r=0,0,42  bev=0.010 wn=1 grad=y:0.2..0.9
+  box wood_grad        2.20,2.40,0.95  0.64,0.11,0.11 r=0,0,-42 bev=0.010 wn=1 grad=y:0.2..0.9
+  # Overhead cross-beams & ridge purlins
+  box wood_grad        0,2.74,0.95    5.80,0.18,0.22 bev=0.016 wn=1 a=b grad=y:0.20..0.90
+  box wood_grad        0,2.44,-0.95   5.80,0.18,0.22 bev=0.016 wn=1 a=b grad=y:0.20..0.90
+  box wood_grad       -2.55,2.62,0    0.18,0.18,2.50 r=-9,0,0 bev=0.014 wn=1 m=x grad=y:0.20..0.90
+  box wood_grad        0,2.62,0       0.18,0.18,2.50 r=-9,0,0 bev=0.014 wn=1     grad=y:0.20..0.90
+
+  # Back timber windbreak screen (classic rural stop charm!)
+  box wood_grad        0,0.10,-1.05   5.20,2.15,0.10 bev=0.012 wn=1 a=b grad=y:0.15..0.88
+  # Sloped standing-seam rural slate roof overhanging nicely over the platform
+  grp 0,2.80,0.05 r=-9,0,0
+    box roof_slate_grad 0,0,0         6.60,0.16,3.40 bev=0.025 wn=1 a=b grad=y:0.15..0.98
+    # Standing roof ribs for rich silhouette detail
+    box roof_slate_grad -3.0,0.15,0   0.07,0.06,3.44 bev=0.008 wn=1 rep=11:0.60,0,0 grad=y:0.3..1.0
+    # Warm cedar fascia trim under eaves
+    box wood_grad       0,-0.08,1.66  6.66,0.12,0.08 bev=0.010 wn=1 grad=y:0.2..0.9
+  end
+
+  # Cozy Wooden Waiting Bench under the canopy
+  grp -0.70,0,-0.45
+    box wood_grad  0,0.44,0.04   2.30,0.075,0.52 bev=0.012 wn=1 a=b grad=y:0.25..0.95
+    box wood_grad  0,0.82,-0.22  2.30,0.34,0.065 r=-10,0,0 bev=0.012 wn=1 grad=y:0.25..0.95
+    box wood_grad -0.92,0,0      0.12,0.46,0.48  bev=0.010 wn=1 a=b m=x grad=y:0.15..0.85
+    box wood_grad -0.92,0.46,-0.20 0.09,0.52,0.09 r=-10,0,0 bev=0.008 wn=1 a=b m=x grad=y:0.15..0.85
+  end
+
+  # Hanging Vintage Station Lantern (HDR Emissive Glow!) on front-right eave
+  grp 2.55,2.45,1.22
+    cyl iron_dark    0,0.22,0   0.016,0.016,0.34 seg=8
+    cyl iron_dark    0,0.02,0   0.18,0.06,0.10   seg=8 bev=0.008 wn=1
+    cyl lantern_glow 0,-0.14,0  0.11,0.09,0.24   seg=8 grad=y:0.15..0.95
+    cyl iron_dark    0,-0.28,0  0.13,0.10,0.05   seg=8 bev=0.006 wn=1
+  end
+end
+
+# ============================================================================
+# 3. Classic Japanese Rural Station Signboard ("なつやま" SVG Decal!) & Planter
+# ============================================================================
+# Placed neatly BEHIND the flower planter box along the back platform edge so the left access stairs stay 100% unobstructed!
+grp @signboard -4.25,$plat_h+0.09,-1.68 r=0,-16,0
+  # Twin weathered wooden posts
+  box wood_grad -0.92,0,0      0.11,2.30,0.11 bev=0.012 wn=1 a=b m=x grad=y:0.15..0.90
+  box wood_grad  0,2.29,0      2.14,0.10,0.14 bev=0.012 wn=1 a=b     grad=y:0.20..0.95
+  # Sign backing board
+  box wood_grad  0,1.68,0      1.84,1.04,0.07 bev=0.012 wn=1         grad=y:0.20..0.85
+  # Crisp SVG station signboard decals on BOTH front (+Z) and back (-Z)!
+  decal @sign_front ../svg/station_sign.svg  0,1.68,0.048   1.76,0.99 res=256 alpha=blend
+  decal @sign_back  ../svg/station_sign.svg  0,1.68,-0.048  1.76,0.99 res=256 alpha=blend r=0,180,0
+end
+
+# Sunlit timber flower planter box tucked neatly in front of the signboard, keeping the stair landing wide open!
+grp @planter -4.15,$plat_h+0.09,-0.98
+  box wood_grad 0,0,0   1.65,0.44,0.68 bev=0.016 wn=1 a=b grad=y:0.18..0.88
+  box soil_grad 0,0.38,0 1.50,0.08,0.54 a=b grad=y:0.2..0.8
+  ico canopy_summer -0.45,0.42,0.04 0.28 sub=1 jit=0.22 seed=11 a=b grad=y:0.1..0.95
+  ico canopy_summer  0.05,0.42,-0.02 0.32 sub=1 jit=0.22 seed=17 a=b grad=y:0.1..0.95
+  ico canopy_summer  0.50,0.42,0.03 0.26 sub=1 jit=0.22 seed=23 a=b grad=y:0.1..0.95
+  ico flower_coral  -0.42,0.72,0.12 0.065 sub=0
+  ico flower_gold    0.04,0.78,0.08 0.072 sub=0
+  ico flower_white   0.46,0.70,0.10 0.062 sub=0
+  ico flower_sky    -0.16,0.72,-0.08 0.060 sub=0
+end
+
+# ============================================================================
+# 4. Sockets for Point Light & Clockwork Automaton Stationmaster Spot!
+# ============================================================================
+socket lantern_light  2.95,3.26,0.87
+socket robot_spot     2.25,0.95,0.75   r=0,0,0

@@ -6,15 +6,20 @@ Dullahan Artisan replaces fragile GUI and MCP round-trips with compact, line-ori
 
 ---
 
-## Playable Three.js Demo — Alpine 4×4 Expedition
+## Playable Three.js Demo — Natsuyama Line (`なつやま鉄道`)
 
 > **[▶ Play Live in Browser](https://jayzone80.github.io/DullahanArtisan/demo/)** *(GitHub Pages)* · **Source & Reproducible Asset Build:** [`docs/demo/`](docs/demo/)
 
-Explore a **400×400 m eroded alpine island** in a split-chassis 4×4 with live suspension, spinning/steering wheels, dust & water splashes, a timber mountain cabin, instanced pine forests, meadow grass & wildflowers, a dual-tone car horn (`H` — try honking near the Red Fox!), procedural engine/ambience/music/coin SFX, live minimap, compass, and Start/Pause menus. **100% of the 3D models, terrain, audio, and UI icons (5.7 MB total) are compiled directly by `artisan`** via [`docs/demo/build_assets.sh`](docs/demo/build_assets.sh).
+Pump a fixed-gear railway handcar along a **winding Japanese countryside loop** through sunlit wildflower meadows, weathered red brick embankments, a curved mossy stone viaduct spanning a turquoise mountain river, a hillside vermilion torii shrine with an articulated head-tracking red fox, and an animated rural railroad crossing. Pass **Natsuyama Station** (`なつやま`) to be greeted by the waving 16-bone IK Clockwork Automaton, ring the brass bell (`Space`), switch cameras (`C` — Chase, Rider POV, Scenic, Orbit), and explore the live **Artisan Feature Inspector (`Tab`)** and **Graphics & Post-FX panel (`G` — AgX tone mapping, depth-buffer SSAO + SSGI bounce light, optical bokeh DOF, and Low/Medium/High laptop presets)**.
 
-| Mountain Cabin, 4×4 & Eroded Alpine Peaks | Red Fox Overlook, Wildflowers & Horn Easter Egg |
+**100% of the 3D models, PBR textures, heightmap, botanical SVG foliage/wildflowers, UI decals, warm felt piano soundtrack, spatial 3D cicadas, and foley SFX (~18 MB total) are compiled directly by `artisan`** from plaintext DSLs via [`docs/demo/build_assets.sh`](docs/demo/build_assets.sh):
+- **3D & Rigging (`.mdl` → `.glb`):** Articulated handcar (`pump_lever`, `pump_crank`, `pump_rod`, 4 spoked wheels, swinging `brass_bell`, camera `socket`s), curved CSG mossy viaduct arches & end abutments, world-space Box-UV red brick walls, Natsuyama Station with SVG `decal` signage, waving 16-bone IK + morph-target Clockwork Automaton, and a node-rigged SDF red fox that turns its head as you pass.
+- **Textures, Terrain & Foliage (`.tex` + `.ter` + `.svg`):** Seamless 512 px grass, crushed rail ballast, and triplanar granite cliff PBR maps; 16-bit eroded mountain heightmap; SVG alpha-cutout leaf branches with spherical-normal foliage shading; and a landscape-driven GPU toroidal meadow (~69k wind-swept curved grass blades + 4-species SVG wildflower drifts).
+- **Procedural Audio (`.sfx` + `.kit` → `.wav`):** Solo felt concert piano ballad, 5 HRTF 3D spatialized summer cicada groves, river & breeze ambience, rhythmic crossing chime, formant-synthesized robot greeting, fox yip, rail clacks, and pump creaks.
+
+| Natsuyama Station, Red Brick Wall & Waving Automaton | Curved Mossy Stone Viaduct, River Gorge & Distant Peaks |
 | :---: | :---: |
-| ![Alpine 4x4 Expedition Cabin](docs/showcase/demo_cabin.png) | ![Alpine 4x4 Expedition Red Fox Overlook](docs/showcase/demo_fox.png) |
+| ![Natsuyama Line Station](docs/showcase/demo_station.png) | ![Natsuyama Line Curved Stone Viaduct](docs/showcase/demo_viaduct.png) |
 
 Run locally (zero bundler required):
 ```sh

@@ -1,0 +1,6 @@
+pal ../natsuyama.pal
+
+# Ultra-Lightweight Weathered Wooden Railway Sleeper (Tie) + Iron Rail Fastener Plates
+# Designed for 500+ InstancedMesh placements along the winding spline (gauge = 1.10m -> rails at X=+-0.55m)
+box wood_grad  0,0,0        1.86,0.11,0.20 bev=0.012 wn=1 a=b grad=y:0.15..0.92
+box iron_dark -0.55,0.11,0  0.16,0.022,0.18 bev=0.004 a=b m=x

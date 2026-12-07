@@ -1,0 +1,29 @@
+# Organic Stylized Countryside Cliff Rock (Seamless 512px PBR Albedo + Normal — Sculpted Stratified Rock!)
+tex cliff_rock size=512 tile=2.5,2.5 depth=0.20 wrap=xy normal=gl ao_rad=0.16 ao_str=1.15 vary=0.08 seed=519
+pal ../natsuyama.pal
+
+# Overlapping sculpted organic granite cliff outcrops (ZERO brick masonry grid!)
+mesh
+  box stone_c 0,0,0.015 3.0,3.0,0.03
+  ico stone_a     -0.78,-0.74,0.055 0.54 sub=2 jit=0.32 seed=11 s=1.45,0.88,0.42 r=6,10,14
+  ico stone_b      0.16,-0.82,0.062 0.58 sub=2 jit=0.30 seed=12 s=1.55,0.82,0.46 r=-8,6,-12
+  ico stone_light  0.96,-0.62,0.052 0.50 sub=2 jit=0.32 seed=13 s=1.35,0.92,0.40 r=10,-8,22
+  ico ter_cliff   -0.96,-0.08,0.060 0.56 sub=2 jit=0.30 seed=14 s=1.50,0.86,0.44 r=-6,12,-18
+  ico stone_b     -0.06,-0.04,0.068 0.62 sub=2 jit=0.32 seed=15 s=1.60,0.84,0.48 r=8,-10,10
+  ico stone_a      0.86,0.04,0.058 0.54 sub=2 jit=0.30 seed=16 s=1.42,0.90,0.44 r=-10,8,-14
+  ico stone_light -0.68,0.68,0.060 0.56 sub=2 jit=0.32 seed=17 s=1.48,0.86,0.44 r=7,11,16
+  ico ter_cliff    0.26,0.72,0.064 0.58 sub=2 jit=0.30 seed=18 s=1.54,0.82,0.46 r=-9,-7,-10
+  ico stone_a      1.04,0.76,0.052 0.50 sub=2 jit=0.32 seed=19 s=1.36,0.90,0.42 r=6,-9,20
+  # Secondary jagged cliff ledges for layered geological depth
+  ico stone_c     -0.44,-0.40,0.045 0.40 sub=1 jit=0.34 seed=21 s=1.5,0.7,0.40 r=12,5,-8
+  ico stone_light  0.48,-0.34,0.048 0.42 sub=1 jit=0.34 seed=22 s=1.4,0.75,0.42 r=-10,7,14
+  ico stone_a     -0.38,0.36,0.048 0.42 sub=1 jit=0.34 seed=23 s=1.5,0.72,0.42 r=8,-12,-12
+  ico stone_b      0.54,0.40,0.046 0.40 sub=1 jit=0.34 seed=24 s=1.45,0.74,0.40 r=-7,9,18
+end
+
+grain  scale=12 amp=0.088 rough=0.10 bump=0.0050 mask=all seed=21
+grain  scale=32 amp=0.052 rough=0.07 bump=0.0025 mask=all seed=43
+edge   #d8ddd4 str=0.50 thresh=0.12 chip=0.45 rough=0.86 bump=-0.0040 scale=14 seed=57
+cavity #242a26 str=0.68 depth=0.44 rough=0.97
+svg    stone_cracks.svg blend=mul opacity=0.72 mask=high rough=0.95 height=-0.010 blur=1.2 ao=0.80
+moss   #467e30 alt=#82b844 str=0.78 cov=0.30 up=0.86 cav=0.72 rough=0.93 bump=0.0055 scale=6 seed=79

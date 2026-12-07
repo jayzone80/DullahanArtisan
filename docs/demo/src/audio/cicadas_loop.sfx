@@ -1,0 +1,29 @@
+# Japanese Summer Countryside Cicadas (Organic Minminzemi Call + Warm Aburazemi Chorus, 6.0s Seamless Mono Loop)
+# Mono output lets Web Audio HRTF 3D PannerNodes place each sunlit tree grove cleanly in 3D stereo space.
+sfx cicadas_loop dur=6.0 sr=32000 ch=1 loop=1 xfade=.40 curve=eqp norm=-1 seed=73
+
+# 1. Soft breathing Aburazemi background tree chorus (warm organic filtered rustle)
+noi pink g=.16 lfo=g:.333:.45:sin:0,cf:.5:220:sin:.2 cl=1 | flt bp 4050 q=4.5
+noi pink g=.12 lfo=g:.500:.40:sin:.4,cf:.333:260:sin:.6 cl=1 | flt bp 4850 q=5.2
+
+# 2. Iconic Japanese Minminzemi rhythmic summer phrase ("miiin - min - min - min - min - miiiiin...")
+#    Broad woody tymbal buzz (noisy harmonic flutter, zero synthetic whistle!) with nostalgic falling tail!
+fm 3840  t=0.40 mr=.023 mi=1.85 md=1.6 dur=.42 env=.04,.10,.76,.14 g=.26 lfo=g:26:.42:sin:0 | flt bp 4000 q=2.0
+noi pink t=0.40 dur=.42 env=.04,.10,.74,.14 g=.56 lfo=g:26:.48:sin:0 | flt bp 4250 q=3.2
+
+fm 3920  t=0.98 mr=.024 mi=1.95 md=1.6 dur=.38 env=.03,.08,.78,.12 g=.32 lfo=g:28:.44:sin:.2 | flt bp 4080 q=2.0
+noi pink t=0.98 dur=.38 env=.03,.08,.76,.12 g=.68 lfo=g:28:.50:sin:.2 | flt bp 4350 q=3.2
+
+fm 3900  t=1.52 mr=.024 mi=1.95 md=1.6 dur=.38 env=.03,.08,.78,.12 g=.34 lfo=g:28:.44:sin:.4 | flt bp 4060 q=2.0
+noi pink t=1.52 dur=.38 env=.03,.08,.76,.12 g=.72 lfo=g:28:.50:sin:.4 | flt bp 4320 q=3.2
+
+fm 3840  t=2.06 mr=.023 mi=1.90 md=1.6 dur=.38 env=.03,.08,.76,.13 g=.32 lfo=g:27:.44:sin:.6 | flt bp 3980 q=2.0
+noi pink t=2.06 dur=.38 env=.03,.08,.74,.13 g=.68 lfo=g:27:.50:sin:.6 | flt bp 4240 q=3.2
+
+fm 3760  t=2.60 mr=.022 mi=1.80 md=1.5 dur=.40 env=.04,.10,.72,.14 g=.28 lfo=g:26:.42:sin:.1 | flt bp 3900 q=2.2
+noi pink t=2.60 dur=.40 env=.04,.10,.70,.14 g=.60 lfo=g:26:.48:sin:.1 | flt bp 4150 q=3.4
+
+fm 3640  t=3.18 mr=.021 mi=1.65 md=1.3 dur=.95 env=.05,.24,.56,.42 g=.24 lfo=g:24:.40:sin:.3 | flt bp 3780 q=2.4
+noi pink t=3.18 dur=.95 env=.05,.24,.54,.42 g=.54 lfo=g:24:.46:sin:.3 | flt bp 4020 q=3.6
+
+bus | flt hp 2100 | flt lp 6100 q=.75 | rev .42 .14

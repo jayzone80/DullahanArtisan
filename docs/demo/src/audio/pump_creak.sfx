@@ -1,0 +1,10 @@
+# Cozy Wooden Handcar Seesaw Lever Pump Creak & Mechanical Click (--var 3 variations!)
+sfx pump_creak dur=.26 sr=44100 ch=2 norm=-1 seed=29
+
+# Warm woody pivot creak
+osc saw 165 dur=.18 penv=140>215:.15:sm env=.015,.08,.3,.07 g=.38 | flt bp 520 q=3.8
+# Tactile mechanical ratchet click at stroke apex
+mod 1420 p=1:1:.028,1.92:.58:.018,3.15:.30:.012 dur=.05 t=.04 env=.001,.02,0,.025 g=.35
+noi brown dur=.12 env=.008,.06,0,.05 g=.34 | flt bp 320 q=1.6
+
+bus | flt hp 55

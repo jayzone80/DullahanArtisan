@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Natsuyama Handcar Railway Brass & Enamel Crest Badge -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b82d6"/>
+      <stop offset="65%" stop-color="#7ec8f2"/>
+      <stop offset="100%" stop-color="#f7ecd0"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f6d878"/>
+      <stop offset="50%" stop-color="#c99636"/>
+      <stop offset="100%" stop-color="#8c621c"/>
+    </linearGradient>
+    <clipPath id="inner">
+      <circle cx="128" cy="128" r="102"/>
+    </clipPath>
+  </defs>
+  <!-- Outer brass railway medallion -->
+  <circle cx="128" cy="128" r="120" fill="url(#brass)"/>
+  <circle cx="128" cy="128" r="110" fill="#2c2822"/>
+  <!-- Scenic circular enamel artwork -->
+  <g clip-path="url(#inner)">
+    <rect x="20" y="20" width="216" height="216" fill="url(#sky)"/>
+    <!-- Fluffy Ghibli cumulus cloud -->
+    <g fill="#fffdf4">
+      <circle cx="88" cy="76" r="24"/>
+      <circle cx="118" cy="64" r="30"/>
+      <circle cx="152" cy="74" r="25"/>
+      <circle cx="174" cy="88" r="18"/>
+      <rect x="64" y="76" width="114" height="28" rx="14"/>
+    </g>
+    <path d="M68 96 Q118 86 176 98 L176 106 L68 106 Z" fill="#a8bee2" opacity="0.72"/>
+    <!-- Distant emerald mountain -->
+    <path d="M20 158 L84 108 L138 140 L186 112 L236 158 Z" fill="#3b8848"/>
+    <!-- Turquoise river -->
+    <rect x="20" y="156" width="216" height="40" fill="#32b2c8"/>
+    <!-- Mossy stone viaduct arches -->
+    <path d="M20 144 H236 V196 H204 V170 C204 156 176 156 176 170 V196 H142 V170 C142 156 114 156 114 170 V196 H80 V170 C80 156 52 156 52 170 V196 H20 Z" fill="#9a988b"/>
+    <rect x="20" y="140" width="216" height="8" fill="#cfc8b6"/>
+    <!-- Silhouette of wooden handcar on the viaduct! -->
+    <rect x="102" y="129" width="52" height="9" rx="2" fill="#8f542c"/>
+    <circle cx="112" cy="139" r="6" fill="#2a2f36" stroke="#d8a842" stroke-width="2"/>
+    <circle cx="144" cy="139" r="6" fill="#2a2f36" stroke="#d8a842" stroke-width="2"/>
+    <path d="M120 129 L128 112 L136 129" fill="none" stroke="#2a2f36" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M110 116 L146 106" stroke="#c87d40" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Bottom grass foreground -->
+    <path d="M20 192 Q128 176 236 192 V236 H20 Z" fill="#4f9834"/>
+  </g>
+  <circle cx="128" cy="128" r="102" fill="none" stroke="url(#brass)" stroke-width="7"/>
+  <!-- 4 brass rivets -->
+  <circle cx="128" cy="17" r="4.5" fill="#fff2be"/>
+  <circle cx="128" cy="239" r="4.5" fill="#fff2be"/>
+  <circle cx="17" cy="128" r="4.5" fill="#fff2be"/>
+  <circle cx="239" cy="128" r="4.5" fill="#fff2be"/>
+</svg>

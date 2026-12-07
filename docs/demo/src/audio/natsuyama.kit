@@ -1,0 +1,72 @@
+# Natsuyama Railway — Shared Procedural Voice, Warm Felt Piano & Formant Speech Library
+
+# --- Japanese Summer Songbirds (Uguisu / Mountain Warbler & Soft Chirp) ---
+def bird_warbler
+  osc sin 1980 dur=.28 penv=0:1820,0.12:1840,0.17:2480,0.22:2120,0.28:2650:sm env=.015,.18,.3,.08 g=.55
+  osc sin 3960 dur=.24 penv=0:3640,0.16:4960,0.24:4240:sm env=.02,.12,0,.08 g=.14
+end
+
+def bird_chirp
+  fm 2650 mr=1.5 mi=1.2 dur=.11 penv=2450>3350:.06:exp env=.006,.045,0,.055 g=.50
+end
+
+# --- Warm Expressive Studio Ghibli Concert Grand / Felt Upright Piano Voices! ---
+# Zero plucked Karplus-Strong guitar strings: stiff-wire piano modal inharmonicity
+# (1, 2.001, 3.004, 4.009, 5.016, 6.026) + fast-decaying felt-hammer FM brightness
+# + subtle triple-string unison beat chorus + soft wooden hammer thump!
+def piano_melody
+  grp
+    # Stiff steel piano wire partials (bright initial sparkle decaying quickly into warm singing fundamental!)
+    mod 440 p=1:1:1.35,2.001:.68:.65,3.004:.40:.34,4.009:.22:.18,5.016:.12:.10,6.026:.06:.05 dur=2.25 env=.002,.64,.30,1.40 g=.66 | flt lp 5600 q=.60
+    # Decaying felt-hammer brightness burst (high FM index on attack -> pure warm tone within 160ms!)
+    fm  440.42 mr=1.0 mi=2.25 md=.15 env=.002,.42,.18,1.15 g=.44 | flt lp 4800 q=.62
+    # Subtle detuned 3rd unison string for lush singing grand-piano warmth
+    osc sin 439.62 env=.005,.62,.34,1.45 g=.30
+    # Soft wooden felt-hammer knock (warm 550 Hz body thump + subtle 1.4 kHz felt tap)
+    noi brown dur=.024 env=.001,.009,0,.012 g=.20 | flt bp 560 q=1.0
+    noi pink  dur=.014 env=.001,.005,0,.007 g=.12 | flt bp 1500 q=1.6
+  end
+end
+
+# Gentle warm left-hand grand piano accompaniment (rich wooden soundboard resonance)
+def piano_left
+  grp
+    mod 220 p=1:1:1.50,2.001:.72:.76,3.003:.40:.40,4.007:.20:.20,5.013:.09:.10 dur=2.45 env=.003,.70,.34,1.50 g=.64 | flt lp 3400 q=.60
+    fm  220.26 mr=1.0 mi=1.65 md=.16 env=.003,.48,.22,1.25 g=.38 | flt lp 2800 q=.62
+    osc sin 219.78 env=.006,.68,.36,1.55 g=.34
+    noi brown dur=.028 env=.002,.011,0,.013 g=.18 | flt bp 380 q=1.0
+  end
+end
+
+# --- Formant-Synthesized Friendly Clockwork Automaton Vowel Voices! ---
+def robo_o
+  grp dur=.16
+    osc saw 260 penv=230>290:.14:sm env=.01,.08,.4,.06 g=.70 | flt bp 500 q=4.5
+    osc saw 260 penv=230>290:.14:sm env=.01,.08,.4,.06 g=.55 | flt bp 950 q=5.0
+    osc sin 1040 env=.005,.04,0,.06 g=.18
+  end
+end
+
+def robo_a
+  grp dur=.16
+    osc saw 295 penv=275>340:.14:sm env=.01,.08,.4,.06 g=.70 | flt bp 760 q=4.5
+    osc saw 295 penv=275>340:.14:sm env=.01,.08,.4,.06 g=.55 | flt bp 1320 q=5.0
+    osc sin 1180 env=.005,.04,0,.06 g=.18
+  end
+end
+
+def robo_e
+  grp dur=.16
+    osc saw 330 penv=315>370:.14:sm env=.01,.08,.4,.06 g=.68 | flt bp 540 q=4.5
+    osc saw 330 penv=315>370:.14:sm env=.01,.08,.4,.06 g=.58 | flt bp 2050 q=5.5
+    osc sin 1320 env=.005,.04,0,.06 g=.20
+  end
+end
+
+def robo_i
+  grp dur=.20
+    osc saw 390 penv=340>465:.18:sm env=.01,.10,.45,.08 g=.66 | flt bp 360 q=4.5
+    osc saw 390 penv=340>465:.18:sm env=.01,.10,.45,.08 g=.60 | flt bp 2450 q=5.5
+    osc sin 1560 env=.005,.05,0,.08 g=.22
+  end
+end
