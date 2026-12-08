@@ -7,6 +7,7 @@ Genre-neutral craft guidelines for turning compact `.mdl` primitives into cohesi
 ## 1. Palette & Material Harmony
 Because palette-atlas art uses flat-cell UVs with no painted textures, **value contrast and PBR separation carry the visual read**:
 - **Author 2–4 step value ramps per material family** (dark / base / light): use dark tones for recesses, shadow gaps, frames, and underbodies; mid tones for primary surfaces; light tones for trim, proud edges, and top accents.
+- **Sample reference colors directly instead of guessing hex**: when authoring a `.pal` from a reference image, inspect `artisan pal --ref ref.png --grid grid.png` and sample exact `5×5` trimmed-linear swatches (or `>` multi-stop gradients) via `--pick "name:u,v; ..."` (watch `std` / `[mixed]` to avoid straddling ink outlines or seams).
 - **Organize `.pal` rows by material family** (surfaces, metals, accents, glass, emissives) and inspect `--sheet` to catch jarring hue/value outliers early.
 - **Separate roughness and metallic cleanly**: matte organic/stone surfaces (`r=0.82–0.92`, `m=0`), painted/lacquered parts (`r=0.50–0.70`, `m=0–0.1`), bare metals (`r=0.22–0.42`, `m=0.88–0.98`), glass (`#RRGGBBAA` with `r=0.06–0.14`), and focal lights via the emissive column.
 

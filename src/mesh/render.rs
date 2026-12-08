@@ -113,6 +113,27 @@ pub struct ProbeResult {
 }
 
 #[derive(Debug, Clone)]
+pub struct ColorPickStop {
+    pub uv: [f32; 2],
+    pub px: [u32; 2],
+    pub srgb: [u8; 3],
+    pub hex: String,
+    /// `[hue 0..360, sat 0..100, val 0..100]`
+    pub hsv: [f32; 3],
+    /// RMS per-channel sRGB spread across the full patch (`0..255`; high values warn of seams/edges).
+    pub std_rgb: f32,
+    pub patch_size: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ColorPickResult {
+    pub label: String,
+    pub stops: Vec<ColorPickStop>,
+    /// Ready-to-paste `.pal` hex string (`#rrggbb` or `#c0>#c1>...`).
+    pub pal_hex: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct RefImage {
     pub width: u32,
     pub height: u32,
@@ -149,6 +170,7 @@ pub struct RenderOptions {
     pub crop: Option<[f32; 4]>,
     pub fit_pins: Vec<FitLandmarkResidual>,
     pub probe_pins: Vec<ProbeResult>,
+    pub pick_pins: Vec<ColorPickResult>,
     pub label: Option<String>,
 }
 
@@ -182,6 +204,7 @@ impl Default for RenderOptions {
             crop: None,
             fit_pins: Vec::new(),
             probe_pins: Vec::new(),
+            pick_pins: Vec::new(),
             label: None,
         }
     }
@@ -799,6 +822,9 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
             if !opts.probe_pins.is_empty() {
                 draw_probe_pins(&mut out, &opts.probe_pins, 0, w, h, crop);
             }
+            if !opts.pick_pins.is_empty() {
+                draw_pick_pins(&mut out, &opts.pick_pins, 0, w, h, crop, ref_img);
+            }
             return out;
         }
     }
@@ -839,6 +865,9 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
             } else {
                 draw_probe_pins(&mut out, &opts.probe_pins, 0, w, h, pin_crop);
             }
+        }
+        if !opts.pick_pins.is_empty() {
+            draw_pick_pins(&mut out, &opts.pick_pins, 0, w, h, pin_crop, ref_img);
         }
         out
     } else {
@@ -2208,6 +2237,185 @@ pub fn project_probe_points(
         .collect()
 }
 
+/// Sample a reference image at normalized `[u, v]` in `[0..1]` using an odd `patch_size x patch_size`
+/// kernel (`1`, `3`, `5`, `7`, ...) with 20% luminance-trimmed linear-RGB averaging so stray ink
+/// outlines or specular glints near the edge don't corrupt the picked color.
+pub fn sample_ref_color(ref_img: &RefImage, uv: [f32; 2], patch_size: u32) -> ColorPickStop {
+    let w = ref_img.width.max(1) as usize;
+    let h = ref_img.height.max(1) as usize;
+    let k = (patch_size.clamp(1, 31)) | 1; // enforce odd symmetric kernel
+    let rad = (k / 2) as i32;
+    let u = uv[0].clamp(0.0, 1.0);
+    let v = uv[1].clamp(0.0, 1.0);
+    let cx = (u * w as f32 - 0.5).round().clamp(0.0, (w - 1) as f32) as i32;
+    let cy = (v * h as f32 - 0.5).round().clamp(0.0, (h - 1) as f32) as i32;
+
+    let mut samples: Vec<(f32, [u8; 3])> = Vec::with_capacity((k * k) as usize);
+    for dy in -rad..=rad {
+        let py = (cy + dy).clamp(0, h as i32 - 1) as usize;
+        for dx in -rad..=rad {
+            let px = (cx + dx).clamp(0, w as i32 - 1) as usize;
+            let o = (py * w + px) * 4;
+            let r = ref_img.rgba[o];
+            let g = ref_img.rgba[o + 1];
+            let b = ref_img.rgba[o + 2];
+            let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+            samples.push((luma, [r, g, b]));
+        }
+    }
+
+    // Full-patch RMS per-channel spread (flags accidental edge/seam picks)
+    let n = samples.len().max(1) as f32;
+    let mean_r = samples.iter().map(|s| s.1[0] as f32).sum::<f32>() / n;
+    let mean_g = samples.iter().map(|s| s.1[1] as f32).sum::<f32>() / n;
+    let mean_b = samples.iter().map(|s| s.1[2] as f32).sum::<f32>() / n;
+    let var = samples
+        .iter()
+        .map(|s| {
+            let dr = s.1[0] as f32 - mean_r;
+            let dg = s.1[1] as f32 - mean_g;
+            let db = s.1[2] as f32 - mean_b;
+            (dr * dr + dg * dg + db * db) / 3.0
+        })
+        .sum::<f32>()
+        / n;
+    let std_rgb = var.sqrt();
+
+    // Sort by luminance and trim darkest 20% + brightest 20%, averaging middle 60% in linear RGB
+    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let trim = ((samples.len() as f32) * 0.20).floor() as usize;
+    let lo = trim.min(samples.len().saturating_sub(1));
+    let hi = samples.len().saturating_sub(trim).max(lo + 1);
+    let kept = &samples[lo..hi];
+    let kn = kept.len().max(1) as f32;
+    let mut lr = 0.0f32;
+    let mut lg = 0.0f32;
+    let mut lb = 0.0f32;
+    for &(_, rgb) in kept {
+        lr += srgb_to_linear(rgb[0] as f32 / 255.0);
+        lg += srgb_to_linear(rgb[1] as f32 / 255.0);
+        lb += srgb_to_linear(rgb[2] as f32 / 255.0);
+    }
+    let sr = (linear_to_srgb(lr / kn) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let sg = (linear_to_srgb(lg / kn) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let sb = (linear_to_srgb(lb / kn) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let hex = format!("#{:02x}{:02x}{:02x}", sr, sg, sb);
+
+    let rf = sr as f32 / 255.0;
+    let gf = sg as f32 / 255.0;
+    let bf = sb as f32 / 255.0;
+    let cmax = rf.max(gf).max(bf);
+    let cmin = rf.min(gf).min(bf);
+    let delta = cmax - cmin;
+    let hue = if delta < 1e-6 {
+        0.0
+    } else if (cmax - rf).abs() < 1e-6 {
+        60.0 * (((gf - bf) / delta).rem_euclid(6.0))
+    } else if (cmax - gf).abs() < 1e-6 {
+        60.0 * (((bf - rf) / delta) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / delta) + 4.0)
+    };
+    let sat = if cmax < 1e-6 { 0.0 } else { (delta / cmax) * 100.0 };
+    let val = cmax * 100.0;
+
+    ColorPickStop {
+        uv: [u, v],
+        px: [cx as u32, cy as u32],
+        srgb: [sr, sg, sb],
+        hex,
+        hsv: [hue, sat, val],
+        std_rgb,
+        patch_size: k,
+    }
+}
+
+/// Draw `--pick` sample boxes + filled color swatch chips + hex labels over a reference pane.
+fn draw_pick_pins(
+    canvas: &mut Canvas,
+    picks: &[ColorPickResult],
+    x_offset: i32,
+    pane_w: usize,
+    pane_h: usize,
+    crop: [f32; 4],
+    ref_img: &RefImage,
+) {
+    let [u0, v0, u1, v1] = crop;
+    let du = (u1 - u0).max(1e-4);
+    let dv = (v1 - v0).max(1e-4);
+    let scale_x = pane_w as f32 / (ref_img.width.max(1) as f32 * du);
+    let scale_y = pane_h as f32 / (ref_img.height.max(1) as f32 * dv);
+
+    for pick in picks {
+        // Connect multi-stop gradient picks with a subtle white/dark line
+        if pick.stops.len() > 1 {
+            for pair in pick.stops.windows(2) {
+                let x0 = x_offset + (((pair[0].uv[0] - u0) / du) * pane_w as f32).round() as i32;
+                let y0 = (((pair[0].uv[1] - v0) / dv) * pane_h as f32).round() as i32;
+                let x1 = x_offset + (((pair[1].uv[0] - u0) / du) * pane_w as f32).round() as i32;
+                let y1 = (((pair[1].uv[1] - v0) / dv) * pane_h as f32).round() as i32;
+                canvas.draw_line(x0, y0, x1, y1, [245, 250, 255, 200]);
+            }
+        }
+        for (si, st) in pick.stops.iter().enumerate() {
+            let pu = (st.uv[0] - u0) / du;
+            let pv = (st.uv[1] - v0) / dv;
+            if pu < -0.05 || pu > 1.05 || pv < -0.05 || pv > 1.05 {
+                continue;
+            }
+            let px = x_offset + (pu * pane_w as f32).round() as i32;
+            let py = (pv * pane_h as f32).round() as i32;
+            let bw = ((st.patch_size as f32 * scale_x).round() as i32).max(7);
+            let bh = ((st.patch_size as f32 * scale_y).round() as i32).max(7);
+            let rx = bw / 2;
+            let ry = bh / 2;
+
+            // High-contrast double-stroke box showing sampled patch area
+            canvas.stroke_rect(px - rx - 1, py - ry - 1, bw + 2, bh + 2, [10, 12, 16, 225]);
+            canvas.stroke_rect(px - rx, py - ry, bw, bh, [255, 255, 255, 245]);
+
+            // Swatch chip + label badge
+            let tag = if pick.stops.len() > 1 {
+                format!("{}[{}] {}", pick.label, si, st.hex)
+            } else {
+                format!("{} {}", pick.label, st.hex)
+            };
+            let chip = 9i32;
+            let badge_w = chip + 6 + (tag.len() as i32) * 6 + 4;
+            let badge_h = 13i32;
+            let bx = (px + rx + 5).clamp(x_offset + 2, x_offset + pane_w as i32 - badge_w - 2);
+            let by = (py - badge_h / 2).clamp(2, pane_h as i32 - badge_h - 2);
+            canvas.fill_rect(bx, by, badge_w, badge_h, [12, 16, 22, 220]);
+            canvas.fill_rect(bx + 2, by + 2, chip, chip, [st.srgb[0], st.srgb[1], st.srgb[2], 255]);
+            canvas.stroke_rect(bx + 2, by + 2, chip, chip, [240, 245, 250, 230]);
+            canvas.draw_text(bx + chip + 5, by + 3, &tag, [242, 248, 255, 255], 1);
+        }
+    }
+}
+
+/// Standalone reference grid / color-pick preview renderer (used by `artisan pal --ref ...`
+/// so users can inspect grids and pick palette swatches before authoring any `.mdl` or `.pal`).
+pub fn render_ref_overlay_png(
+    ref_img: &RefImage,
+    width: u32,
+    height: u32,
+    crop: Option<[f32; 4]>,
+    show_grid: bool,
+    pick_pins: &[ColorPickResult],
+) -> Vec<u8> {
+    let w = if width == 0 { ref_img.width.max(32) } else { width.max(32) } as usize;
+    let h = if height == 0 { ref_img.height.max(32) } else { height.max(32) } as usize;
+    let c = crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let mut out = resize_rgba_bilinear_crop(ref_img, w, h, c);
+    if show_grid {
+        draw_ref_grid(&mut out, c);
+    }
+    if !pick_pins.is_empty() {
+        draw_pick_pins(&mut out, pick_pins, 0, w, h, c, ref_img);
+    }
+    encode_rgba(out.width as u32, out.height as u32, &out.rgba)
+}
+
 /// Solve an orbit camera (`yaw`, `pitch`, `fov`, `target`, `distance`, `offset`) from 3D->2D
 /// landmark correspondences using variable projection (closed-form optimal screen offset) +
 /// global coarse search + multi-start Nelder-Mead simplex refinement.
@@ -3254,5 +3462,43 @@ mod tests {
         // Invalid locked FOV must return a clear error
         let bad_fov = RenderOptions { width: 960, height: 720, fov_deg: 1.0, ..Default::default() };
         assert!(solve_camera_pnp(&landmarks, 960, 720, &bad_fov, true).is_err());
+    }
+
+    #[test]
+    fn sample_ref_color_trims_ink_outliers_and_reports_spread() {
+        // 16x16 image filled with warm ochre (200, 110, 45), plus a 1px black ink stripe along x=7
+        let w = 16usize;
+        let h = 16usize;
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                if x == 7 {
+                    rgba[o..o + 4].copy_from_slice(&[8, 8, 8, 255]);
+                } else {
+                    rgba[o..o + 4].copy_from_slice(&[200, 110, 45, 255]);
+                }
+            }
+        }
+        let img = RefImage { width: w as u32, height: h as u32, rgba };
+        // Clean interior sample at (0.2, 0.5) -> pixel (3, 8)
+        let clean = sample_ref_color(&img, [0.2, 0.5], 5);
+        assert_eq!(clean.srgb, [200, 110, 45]);
+        assert_eq!(clean.hex, "#c86e2d");
+        assert!(clean.std_rgb < 0.5);
+
+        // Edge-adjacent sample at x=8 (5x5 includes 5 black ink pixels on x=7 -> 20% trimmed away!)
+        let near_ink = sample_ref_color(&img, [8.5 / 16.0, 0.5], 5);
+        assert_eq!(near_ink.srgb, [200, 110, 45], "trimmed mean should reject 1px ink line");
+        assert!(near_ink.std_rgb > 25.0, "full-patch std should flag mixed edge, got {}", near_ink.std_rgb);
+
+        // Verify standalone overlay PNG renders cleanly
+        let pick = ColorPickResult {
+            label: "ochre".to_string(),
+            pal_hex: clean.hex.clone(),
+            stops: vec![clean],
+        };
+        let png = render_ref_overlay_png(&img, 128, 128, None, true, &[pick]);
+        assert!(crate::common::png::inspect_and_verify_png(&png).is_ok());
     }
 }

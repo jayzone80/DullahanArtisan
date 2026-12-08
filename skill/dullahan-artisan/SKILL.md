@@ -24,7 +24,7 @@ Run `artisan spec [pal|mesh|sfx|svg|terrain|tex]` at any time to print the autho
 
 | Task | Command |
 | :--- | :--- |
-| Build 3 PBR atlases (+ swatch sheet) | `artisan pal <file.pal> [-o <prefix>] [--sheet <png>]` |
+| Build 3 PBR atlases (+ swatch sheet / ref picker) | `artisan pal [<file.pal>] [-o <prefix>] [--sheet <png>] [--ref <png> --grid <g.png> --pick "[label:]u,v[>u2,v2]; ..." --pick-size 5 --crop u0,v0,u1,v1 --render <p.png>]` |
 | Build 3D model + validate + render | `artisan mesh <file.mdl> [-p <pal>] [-o <out.glb\|.gltf>] [--ext-pal <prefix>] [--ov old:new] [--bake-ao] [--tris N] [--lod 0.5,0.25] [--render <hero.png>] [--turn <turn.png>] [--focus <id>] [--bones] [--sockets] [--anim <name> --paths <p.png> --anim-sheet <s.png> --frames 8]` |
 | Build eroded terrain maps + `.glb` | `artisan terrain <file.ter> [-p <pal>] [-o <prefix>] [--preview <diag.png>] [--mesh <out.glb>] [--render <3d.png>] [--grid N] [--tris N] [--skirt 0\|1] [--col <node>]` |
 | Heightmap + weightmap PNG → `.glb` | `artisan terrain --from-heightmap <h.png> [--weightmap <w.png>] [-p <pal>] [--world W,H,D] [--grid N] [--tris N] --mesh <out.glb>` |
@@ -33,7 +33,7 @@ Run `artisan spec [pal|mesh|sfx|svg|terrain|tex]` at any time to print the autho
 | Standalone validation | `artisan validate <file.glb\|.gltf\|.wav\|.svg> [--loop]` |
 | Print full grammar | `artisan spec [pal\|mesh\|sfx\|svg\|terrain\|tex]` |
 
-Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov 3..120`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--crop u0,v0,u1,v1`, `--fit-pts "[label[!]:]x,y,z=u,v; ..."`, `--probe-pts "[label:]x,y,z; ..."`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
+Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov 3..120`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--crop u0,v0,u1,v1`, `--fit-pts "[label[!]:]x,y,z=u,v; ..."`, `--probe-pts "[label:]x,y,z; ..."`, `--pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
 
 ---
 
@@ -47,6 +47,7 @@ Adapt visual style, acoustic character, and geometric/sonic detail freely to the
 - **Multi-Cell Palette Gradients**: Use `>` stops (`#c0>#c1[>#c2...]`, plus optional `>` ramps in roughness/metallic/emissive/AO) with `span=2` / `span=3` / `span=WxH` (`dir=h|v`) to pack smooth stylized gradients into the shared atlas. Palettes containing gradients automatically use smooth `LINEAR` (`9729`, no mipmaps, `CLAMP_TO_EDGE`) glTF sampling with `+0.5` texel endpoint inset so gradients interpolate cleanly with zero cross-tile bleed while keeping flat swatches exact and preserving the 1-draw-call atlas.
 - `#RRGGBBAA` with alpha `< FF` automatically routes affected triangles into an optional 2nd `BLEND` draw call while keeping all opaque surfaces (matte, metallic, emissive) batched in **1 draw call**.
 - **HDR Emissive Strength**: Append `*<strength>` to any emissive swatch (e.g. `#ff3a0a*4.5`) or pass `es=<val>` / `emit_strength=<val>` (per-swatch or on the `grid` header) for engine HDR bloom. glTF export automatically emits `KHR_materials_emissive_strength` using the palette's maximum strength and linear-scales `_emissive.png` texels by `swatch_strength / max_strength`, preserving the single-draw-call guarantee.
+- **Sampling colors from a reference PNG**: Never eyeball hex codes when matching concept art or photos — run `artisan pal --ref ref.png --grid grid.png` (and `--crop u0,v0,u1,v1` for tight zones), then sample exact swatches in the same `0..1` coordinate space via `artisan pal --ref ref.png --pick "hull:0.55,0.52; grad:0.55,0.62>0.55,0.36" [--pick-size 5] [--render picks.png]` (uses a 20% luminance-trimmed linear-RGB average over an odd `N×N` patch to reject ink lines/glints, prints `#hex` + `rgb` + `hsv` + `std` `[mixed]` warnings, and supports `>` multi-stop `.pal` gradients; also works on `artisan mesh --ref ... --pick ...`).
 - Outputs `<prefix>_basecolor.png`, `<prefix>_orm.png` (`R=AO, G=Roughness, B=Metallic`), and `<prefix>_emissive.png`. Use `--ext-pal <prefix>` when multiple models should share one external material set in-engine, or omit it to embed atlases directly inside `.glb`/`.gltf`.
 
 ### 2. 3D Models (`.mdl`)

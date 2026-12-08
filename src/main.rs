@@ -10,9 +10,9 @@ use dullahan_artisan::mesh::lod::decimate_mesh_lod;
 use dullahan_artisan::mesh::palette::Palette;
 use dullahan_artisan::mesh::parser::load_and_compile_model_with_overrides;
 use dullahan_artisan::mesh::render::{
-    project_probe_points, render_anim_paths_png, render_anim_sheet_png, render_to_png,
-    render_turntable_png, solve_camera_pnp, CompareMode, FitLandmark, ProbePoint, RefImage,
-    RenderMode, RenderOptions,
+    project_probe_points, render_anim_paths_png, render_anim_sheet_png, render_ref_overlay_png,
+    render_to_png, render_turntable_png, sample_ref_color, solve_camera_pnp, ColorPickResult,
+    CompareMode, FitLandmark, ProbePoint, RefImage, RenderMode, RenderOptions,
 };
 use dullahan_artisan::mesh::validator::{validate_file as validate_gltf_file, validate_glb_bytes, validate_gltf_json_str};
 use dullahan_artisan::sfx::diagnostics::{analyze_wav, render_diagnostic_png};
@@ -88,10 +88,167 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_crop_rect(s: &str) -> Result<[f32; 4], String> {
+    let vals: Vec<f32> = s
+        .split(',')
+        .map(|p| p.trim().parse::<f32>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| format!("bad --crop '{s}' (expected u0,v0,u1,v1)"))?;
+    if vals.len() != 4 {
+        return Err(format!("bad --crop '{s}' (expected 4 floats u0,v0,u1,v1)"));
+    }
+    let [u0, v0, u1, v1] = [vals[0], vals[1], vals[2], vals[3]];
+    if !(0.0..1.0).contains(&u0)
+        || !(0.0..1.0).contains(&v0)
+        || u1 <= u0
+        || u1 > 1.0
+        || v1 <= v0
+        || v1 > 1.0
+    {
+        return Err(format!(
+            "bad --crop '{s}' (require 0 <= u0 < u1 <= 1 and 0 <= v0 < v1 <= 1)"
+        ));
+    }
+    Ok([u0, v0, u1, v1])
+}
+
+fn load_ref_image(path: &Path) -> Result<RefImage, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("failed to read reference PNG '{}': {e}", path.display()))?;
+    let dec = decode_png(&bytes)
+        .map_err(|e| format!("failed to decode reference PNG '{}': {e}", path.display()))?;
+    Ok(RefImage {
+        width: dec.width,
+        height: dec.height,
+        rgba: dec.rgba,
+    })
+}
+
+/// Parse `--pick "[label:]u,v[>u2,v2...]; ..."` specs and sample colors from `ref_img`.
+fn run_color_picks(
+    ref_img: &RefImage,
+    specs: &[String],
+    patch_size: u32,
+) -> Result<Vec<ColorPickResult>, String> {
+    let ref_w = ref_img.width.max(1) as f32;
+    let ref_h = ref_img.height.max(1) as f32;
+    let k = (patch_size.clamp(1, 31)) | 1;
+    let mut results: Vec<ColorPickResult> = Vec::new();
+    for spec in specs {
+        for raw in spec.split(';') {
+            let entry = raw.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (opt_label, stops_str) = if let Some((l, rest)) = entry.split_once(':') {
+                let lt = l.trim();
+                (
+                    if lt.is_empty() { None } else { Some(lt.to_string()) },
+                    rest.trim(),
+                )
+            } else {
+                (None, entry)
+            };
+            let label = opt_label.unwrap_or_else(|| format!("c{}", results.len() + 1));
+            let mut stops = Vec::new();
+            for st_raw in stops_str.split('>') {
+                let st_s = st_raw.trim();
+                if st_s.is_empty() {
+                    continue;
+                }
+                let coords: Vec<f32> = st_s
+                    .split(',')
+                    .map(|c| c.trim().parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("bad --pick coords '{st_s}' (expected u,v)"))?;
+                if coords.len() != 2 {
+                    return Err(format!("bad --pick coords '{st_s}' (expected 2 floats u,v)"));
+                }
+                let uv = if coords[0].abs() > 1.5 || coords[1].abs() > 1.5 {
+                    [coords[0] / ref_w, coords[1] / ref_h]
+                } else {
+                    [coords[0], coords[1]]
+                };
+                stops.push(sample_ref_color(ref_img, uv, k));
+            }
+            if stops.is_empty() {
+                return Err(format!("empty --pick entry '{entry}'"));
+            }
+            let pal_hex = stops
+                .iter()
+                .map(|s| s.hex.as_str())
+                .collect::<Vec<_>>()
+                .join(">");
+            results.push(ColorPickResult {
+                label,
+                stops,
+                pal_hex,
+            });
+        }
+    }
+    if !results.is_empty() {
+        println!(
+            "PICK ({}x{}, {}x{} trimmed-linear):",
+            ref_img.width, ref_img.height, k, k
+        );
+        for res in &results {
+            if res.stops.len() == 1 {
+                let s = &res.stops[0];
+                let warn = if s.std_rgb > 18.0 { " [mixed]" } else { "" };
+                println!(
+                    "  pick {:<12} uv=({:.3},{:.3}) px=({},{}) {} rgb=({},{},{}) hsv=({:.0},{:.0}%,{:.0}%) std={:.1}{warn}",
+                    res.label,
+                    s.uv[0],
+                    s.uv[1],
+                    s.px[0],
+                    s.px[1],
+                    s.hex,
+                    s.srgb[0],
+                    s.srgb[1],
+                    s.srgb[2],
+                    s.hsv[0],
+                    s.hsv[1],
+                    s.hsv[2],
+                    s.std_rgb
+                );
+            } else {
+                let max_std = res
+                    .stops
+                    .iter()
+                    .map(|s| s.std_rgb)
+                    .fold(0.0f32, f32::max);
+                let warn = if max_std > 18.0 { " [mixed]" } else { "" };
+                println!(
+                    "  pick {:<12} {} ({} stops, max_std={:.1}){warn}",
+                    res.label,
+                    res.pal_hex,
+                    res.stops.len(),
+                    max_std
+                );
+                for (si, s) in res.stops.iter().enumerate() {
+                    let swarn = if s.std_rgb > 18.0 { " [mixed]" } else { "" };
+                    println!(
+                        "    stop[{si}]      uv=({:.3},{:.3}) px=({},{}) {} rgb=({},{},{}) std={:.1}{swarn}",
+                        s.uv[0], s.uv[1], s.px[0], s.px[1], s.hex, s.srgb[0], s.srgb[1], s.srgb[2], s.std_rgb
+                    );
+                }
+            }
+        }
+    }
+    Ok(results)
+}
+
 fn cmd_pal(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out_prefix: Option<String> = None;
     let mut sheet_out: Option<PathBuf> = None;
+    let mut ref_path: Option<PathBuf> = None;
+    let mut pick_specs: Vec<String> = Vec::new();
+    let mut pick_size: u32 = 5;
+    let mut grid_out: Option<PathBuf> = None;
+    let mut render_out: Option<PathBuf> = None;
+    let mut crop: Option<[f32; 4]> = None;
+    let mut size_wh: (u32, u32) = (0, 0);
 
     let mut i = 0;
     while i < args.len() {
@@ -108,13 +265,80 @@ fn cmd_pal(args: &[String]) -> Result<(), String> {
                 i += 1;
                 sheet_out = Some(PathBuf::from(args.get(i).ok_or("--sheet requires png path")?));
             }
+            "--ref" | "--reference" => {
+                i += 1;
+                ref_path = Some(PathBuf::from(args.get(i).ok_or("--ref requires png path")?));
+            }
+            "--pick" | "--pick-color" => {
+                i += 1;
+                pick_specs.push(
+                    args.get(i)
+                        .ok_or("--pick requires '[label:]u,v[>u2,v2]; ...'")?
+                        .clone(),
+                );
+            }
+            "--pick-size" => {
+                i += 1;
+                pick_size = args
+                    .get(i)
+                    .ok_or("--pick-size requires odd integer (e.g. 1, 3, 5, 7)")?
+                    .parse()
+                    .map_err(|_| "bad --pick-size")?;
+            }
+            "--grid" => {
+                i += 1;
+                grid_out = Some(PathBuf::from(args.get(i).ok_or("--grid requires png path")?));
+            }
+            "--render" => {
+                i += 1;
+                render_out = Some(PathBuf::from(args.get(i).ok_or("--render requires png path")?));
+            }
+            "--crop" => {
+                i += 1;
+                crop = Some(parse_crop_rect(
+                    args.get(i).ok_or("--crop requires u0,v0,u1,v1 in [0..1]")?,
+                )?);
+            }
+            "--size" => {
+                i += 1;
+                size_wh = parse_size(args.get(i).ok_or("--size requires WxH")?)?;
+            }
             a if !a.starts_with('-') && input.is_none() => input = Some(PathBuf::from(a)),
             other => return Err(format!("unknown pal arg '{other}'")),
         }
         i += 1;
     }
 
-    let in_path = input.ok_or("pal requires <file.pal>")?;
+    if !pick_specs.is_empty() && ref_path.is_none() {
+        return Err("--pick requires --ref <png>".to_string());
+    }
+    if (grid_out.is_some() || render_out.is_some()) && ref_path.is_none() {
+        return Err("--grid/--render on `pal` requires --ref <png>".to_string());
+    }
+
+    if let Some(ref rp) = ref_path {
+        let ref_img = load_ref_image(rp)?;
+        let picks = if !pick_specs.is_empty() {
+            run_color_picks(&ref_img, &pick_specs, pick_size)?
+        } else {
+            Vec::new()
+        };
+        if let Some(ref gp) = grid_out {
+            ensure_parent(gp)?;
+            let png = render_ref_overlay_png(&ref_img, size_wh.0, size_wh.1, crop, true, &picks);
+            std::fs::write(gp, &png).map_err(|e| format!("write grid png: {e}"))?;
+        }
+        if let Some(ref op) = render_out {
+            ensure_parent(op)?;
+            let png = render_ref_overlay_png(&ref_img, size_wh.0, size_wh.1, crop, false, &picks);
+            std::fs::write(op, &png).map_err(|e| format!("write render png: {e}"))?;
+        }
+        if input.is_none() {
+            return Ok(());
+        }
+    }
+
+    let in_path = input.ok_or("pal requires <file.pal> (or --ref <png> --grid/--pick)")?;
     let pal = Palette::load_file(&in_path)?;
     let prefix = out_prefix.unwrap_or_else(|| {
         in_path.with_extension("").to_string_lossy().into_owned()
@@ -199,6 +423,8 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut ref_path: Option<PathBuf> = None;
     let mut fit_pts_specs: Vec<String> = Vec::new();
     let mut probe_pts_specs: Vec<String> = Vec::new();
+    let mut pick_specs: Vec<String> = Vec::new();
+    let mut pick_size: u32 = 5;
     let mut load_camera_name: Option<String> = None;
     let mut save_camera_name: Option<String> = None;
     let mut yaw_ov: Option<f32> = None;
@@ -395,30 +621,23 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                 let s = args.get(i).ok_or("--probe-pts requires '[label:]x,y,z; ...'")?;
                 probe_pts_specs.push(s.clone());
             }
+            "--pick" | "--pick-color" => {
+                i += 1;
+                let s = args.get(i).ok_or("--pick requires '[label:]u,v[>u2,v2]; ...'")?;
+                pick_specs.push(s.clone());
+            }
+            "--pick-size" => {
+                i += 1;
+                pick_size = args
+                    .get(i)
+                    .ok_or("--pick-size requires odd integer (e.g. 1, 3, 5, 7)")?
+                    .parse()
+                    .map_err(|_| "bad --pick-size")?;
+            }
             "--crop" => {
                 i += 1;
                 let s = args.get(i).ok_or("--crop requires u0,v0,u1,v1 in [0..1]")?;
-                let vals: Vec<f32> = s
-                    .split(',')
-                    .map(|p| p.trim().parse::<f32>())
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| format!("bad --crop '{s}' (expected u0,v0,u1,v1)"))?;
-                if vals.len() != 4 {
-                    return Err(format!("bad --crop '{s}' (expected 4 floats u0,v0,u1,v1)"));
-                }
-                let [u0, v0, u1, v1] = [vals[0], vals[1], vals[2], vals[3]];
-                if !(0.0..1.0).contains(&u0)
-                    || !(0.0..1.0).contains(&v0)
-                    || u1 <= u0
-                    || u1 > 1.0
-                    || v1 <= v0
-                    || v1 > 1.0
-                {
-                    return Err(format!(
-                        "bad --crop '{s}' (require 0 <= u0 < u1 <= 1 and 0 <= v0 < v1 <= 1)"
-                    ));
-                }
-                opts.crop = Some([u0, v0, u1, v1]);
+                opts.crop = Some(parse_crop_rect(s)?);
             }
             "--overlay-opacity" => {
                 i += 1;
@@ -551,15 +770,13 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     if let Some(v) = dist_ov { opts.distance = Some(v); }
     if let Some(v) = offset_ov { opts.offset = v; }
     if let Some(ref rp) = ref_path {
-        let bytes = std::fs::read(rp)
-            .map_err(|e| format!("failed to read reference PNG '{}': {e}", rp.display()))?;
-        let dec = decode_png(&bytes)
-            .map_err(|e| format!("failed to decode reference PNG '{}': {e}", rp.display()))?;
-        opts.ref_image = Some(RefImage {
-            width: dec.width,
-            height: dec.height,
-            rgba: dec.rgba,
-        });
+        let ref_img = load_ref_image(rp)?;
+        if !pick_specs.is_empty() {
+            opts.pick_pins = run_color_picks(&ref_img, &pick_specs, pick_size)?;
+        }
+        opts.ref_image = Some(ref_img);
+    } else if !pick_specs.is_empty() {
+        return Err("--pick requires --ref <png>".to_string());
     }
 
     let (mut parsed, palette, _pal_path) =
@@ -1927,12 +2144,14 @@ fn print_usage() {
         r#"Dullahan Artisan (`artisan`) — headless LLM-native 3D PBR & procedural audio compiler
 
 USAGE:
-  artisan pal <file.pal> [-o <prefix>] [--sheet <png>]
+  artisan pal [<file.pal>] [-o <prefix>] [--sheet <png>]
+              [--ref <png> [--grid <png>] [--render <png>] [--crop u0,v0,u1,v1] [--size WxH] [--pick "[label:]u,v[>u2,v2]; ..."] [--pick-size 5]]
   artisan mesh <file.mdl> [-p <pal>] [-o <out.glb|.gltf>] [--ext-pal <prefix>]
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
                [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>] [--only ids] [--hide ids]
                [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid] [--crop u0,v0,u1,v1]
-               [--fit-pts "[label[!]:]x,y,z=u,v; ..."] [--probe-pts "[label:]x,y,z; ..."] [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
+               [--fit-pts "[label[!]:]x,y,z=u,v; ..."] [--probe-pts "[label:]x,y,z; ..."] [--pick "[label:]u,v[>u2,v2]; ..."] [--pick-size 5]
+               [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
                [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
@@ -2043,7 +2262,8 @@ Universal flags:
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
 CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --lattice  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
             --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette|contour|wire|grid --crop u0,v0,u1,v1
-            --fit-pts "[label[!]:]x,y,z=u,v; ..."  --probe-pts "[label:]x,y,z; ..."  --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
+            --fit-pts "[label[!]:]x,y,z=u,v; ..."  --probe-pts "[label:]x,y,z; ..."  --pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]
+            --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
 "#
         );
     }
