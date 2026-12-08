@@ -33,7 +33,7 @@ Run `artisan spec [pal|mesh|sfx|svg|terrain]` at any time to print the authorita
 | Standalone validation | `artisan validate <file.glb\|.gltf\|.wav\|.svg> [--loop]` |
 | Print full grammar | `artisan spec [pal\|mesh\|sfx\|svg\|terrain]` |
 
-Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov D`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
+Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov D`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--fit-pts "[label:]x,y,z=u,v; ..."`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
 
 ---
 
@@ -65,7 +65,7 @@ Adapt visual style, acoustic character, and geometric/sonic detail freely to the
   - Check all four turnaround angles for silhouette, proportions, and alignment against the ground grid and RGB axis triad.
   - Use **`--mode matcap`** to expose smooth-normal pinching, flat-panel ripples, and mirror seams; **`--mode orientation`** to paint backfaces bright red and catch inverted winding/open shells; **`--mode normals`** for world-space normal maps; and **`--mode silhouette`** for crisp black-on-white silhouette readability.
   - Use **`--only @id1,@id2`** / **`--hide @id`** to isolate or peel away outer shells when inspecting interiors.
-  - When modeling from a reference PNG, match the camera with `--ref <ref.png> --compare silhouette|overlay|side-by-side` (plus `--yaw`, `--pitch`, `--fov`, `--target`, `--distance`, `--offset`) and lock it via `--save-camera <name>` / `--camera <name>` across iterations.
+  - When modeling from a reference PNG, render `--ref <ref.png> --compare grid` first to read exact normalized `(u,v)` landmarks off the labeled `0.0..1.0` grid, then solve and lock the camera via `--fit-pts "nose:x,y,z=u,v; ..." --save-camera <name>` (accepts `x,y,z`, `@part`, or `socket` names, prints per-landmark pixel residuals, and overlays green/yellow verification pins). Iterate geometry against `--camera <name> --compare contour|side-by-side|wire|silhouette` (`contour` traces 2px magenta outer silhouette + 1px cyan internal creases/occlusions/material seams without wireframe clutter).
   - Offset overlapping coplanar surfaces by at least `0.015` units along the surface normal to prevent Z-fighting.
   - Confirm `valid=PASS` in CLI telemetry.
 

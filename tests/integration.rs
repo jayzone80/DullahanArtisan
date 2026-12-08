@@ -1820,13 +1820,71 @@ end
         &RenderOptions {
             width: 160,
             height: 120,
-            ref_image: Some(ref_img),
+            ref_image: Some(ref_img.clone()),
             compare_mode: CompareMode::Overlay,
             overlay_opacity: 0.5,
             ..RenderOptions::default()
         },
     );
     assert!(inspect_and_verify_png(&ov).is_ok());
+
+    let contour = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img.clone()),
+            compare_mode: CompareMode::Contour,
+            ..RenderOptions::default()
+        },
+    );
+    let contour_dec = dullahan_artisan::common::png::decode_png(&contour).unwrap();
+    let contour_magenta = contour_dec
+        .rgba
+        .chunks_exact(4)
+        .filter(|px| px[0] > 200 && px[1] < 90 && px[2] > 160)
+        .count();
+    let contour_cyan = contour_dec
+        .rgba
+        .chunks_exact(4)
+        .filter(|px| px[0] < 120 && px[1] > 160 && px[2] > 180)
+        .count();
+    assert!(contour_magenta > 30, "expected magenta outer silhouette in contour mode, got {contour_magenta}");
+    assert!(contour_cyan > 30, "expected cyan internal feature edges in contour mode, got {contour_cyan}");
+
+    let wire = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img.clone()),
+            compare_mode: CompareMode::Wireframe,
+            ..RenderOptions::default()
+        },
+    );
+    let wire_dec = dullahan_artisan::common::png::decode_png(&wire).unwrap();
+    let wire_cyan = wire_dec
+        .rgba
+        .chunks_exact(4)
+        .filter(|px| px[1] > 150 && px[2] > 170 && px[0] < 150)
+        .count();
+    assert!(wire_cyan > 30, "expected cyan hidden-line wireframe pixels, got {wire_cyan}");
+
+    let grid = render_to_png(
+        &parsed.mesh,
+        &pal,
+        &RenderOptions {
+            width: 160,
+            height: 120,
+            ref_image: Some(ref_img),
+            compare_mode: CompareMode::Grid,
+            ..RenderOptions::default()
+        },
+    );
+    let grid_info = inspect_and_verify_png(&grid).unwrap();
+    assert_eq!((grid_info.width, grid_info.height), (160, 120));
 
     // 5. Test `--lattice` golden control-point cage overlay rendering
     assert!(!parsed.mesh.lattices.is_empty(), "expected lattice cages recorded on mesh");

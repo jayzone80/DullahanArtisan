@@ -11,7 +11,7 @@ use dullahan_artisan::mesh::palette::Palette;
 use dullahan_artisan::mesh::parser::load_and_compile_model_with_overrides;
 use dullahan_artisan::mesh::render::{
     render_anim_paths_png, render_anim_sheet_png, render_to_png, render_turntable_png,
-    CompareMode, RefImage, RenderMode, RenderOptions,
+    solve_camera_pnp, CompareMode, FitLandmark, RefImage, RenderMode, RenderOptions,
 };
 use dullahan_artisan::mesh::validator::{validate_file as validate_gltf_file, validate_glb_bytes, validate_gltf_json_str};
 use dullahan_artisan::sfx::diagnostics::{analyze_wav, render_diagnostic_png};
@@ -173,6 +173,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut target_tris: Option<usize> = None;
     let mut lod_specs: Vec<f32> = Vec::new();
     let mut ref_path: Option<PathBuf> = None;
+    let mut fit_pts_specs: Vec<String> = Vec::new();
     let mut load_camera_name: Option<String> = None;
     let mut save_camera_name: Option<String> = None;
     let mut yaw_ov: Option<f32> = None;
@@ -356,8 +357,13 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             }
             "--compare" => {
                 i += 1;
-                let m = args.get(i).ok_or("--compare requires side-by-side|overlay|silhouette")?;
+                let m = args.get(i).ok_or("--compare requires side-by-side|overlay|silhouette|contour|wire|grid")?;
                 opts.compare_mode = CompareMode::parse(m)?;
+            }
+            "--fit-pts" | "--pnp" => {
+                i += 1;
+                let s = args.get(i).ok_or("--fit-pts requires '[label:]x,y,z=u,v; ...'")?;
+                fit_pts_specs.push(s.clone());
             }
             "--overlay-opacity" => {
                 i += 1;
@@ -489,19 +495,6 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     if let Some(v) = target_ov { opts.target = Some(v); }
     if let Some(v) = dist_ov { opts.distance = Some(v); }
     if let Some(v) = offset_ov { opts.offset = v; }
-    if let Some(ref cname) = save_camera_name {
-        let preset = SavedCamera {
-            yaw: opts.yaw_deg,
-            pitch: opts.pitch_deg,
-            fov: opts.fov_deg,
-            fill: opts.fill,
-            ortho: opts.ortho,
-            target: opts.target,
-            distance: opts.distance,
-            offset: opts.offset,
-        };
-        save_camera_preset(&cam_file, cname, &preset)?;
-    }
     if let Some(ref rp) = ref_path {
         let bytes = std::fs::read(rp)
             .map_err(|e| format!("failed to read reference PNG '{}': {e}", rp.display()))?;
@@ -516,6 +509,121 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
 
     let (mut parsed, palette, _pal_path) =
         load_and_compile_model_with_overrides(&in_path, pal_override.as_deref(), &cli_overrides)?;
+
+    // Optional 2D-3D landmark PnP camera solve (`--fit-pts "[label:]x,y,z=u,v; ..."`)
+    if !fit_pts_specs.is_empty() {
+        let (ref_w, ref_h) = opts
+            .ref_image
+            .as_ref()
+            .map(|r| (r.width as f32, r.height as f32))
+            .unwrap_or((opts.width as f32, opts.height as f32));
+        let mut landmarks: Vec<FitLandmark> = Vec::new();
+        for spec in &fit_pts_specs {
+            for raw in spec.split(';') {
+                let entry = raw.trim();
+                if entry.is_empty() {
+                    continue;
+                }
+                let (lhs, rhs) = entry
+                    .split_once('=')
+                    .ok_or_else(|| format!("bad --fit-pts entry '{entry}' (expected [label:]x,y,z=u,v)"))?;
+                let lhs = lhs.trim();
+                let (opt_label, pt3_str) = if let Some((l, rest)) = lhs.split_once(':') {
+                    (Some(l.trim().to_string()), rest.trim())
+                } else {
+                    (None, lhs)
+                };
+                let (world, default_label) = if let Some(part_name) = pt3_str.strip_prefix('@') {
+                    let bb = parsed.mesh.part_bounds.get(part_name).ok_or_else(|| {
+                        format!("unknown --fit-pts part '@{part_name}'")
+                    })?;
+                    (bb.center(), format!("@{part_name}"))
+                } else if let Some(sock) = parsed.mesh.sockets.iter().find(|s| s.name == pt3_str) {
+                    (sock.position, sock.name.clone())
+                } else {
+                    let coords: Vec<f32> = pt3_str
+                        .split(',')
+                        .map(|c| c.trim().parse::<f32>())
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| {
+                            format!("bad --fit-pts 3D point '{pt3_str}' (expected x,y,z, @part, or socket name)")
+                        })?;
+                    if coords.len() != 3 {
+                        return Err(format!(
+                            "bad --fit-pts 3D point '{pt3_str}' (expected 3 floats x,y,z)"
+                        ));
+                    }
+                    (
+                        Vec3::new(coords[0], coords[1], coords[2]),
+                        format!("p{}", landmarks.len() + 1),
+                    )
+                };
+                let uv_vals: Vec<f32> = rhs
+                    .trim()
+                    .split(',')
+                    .map(|c| c.trim().parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("bad --fit-pts 2D coords '{rhs}' (expected u,v)"))?;
+                if uv_vals.len() != 2 {
+                    return Err(format!(
+                        "bad --fit-pts 2D coords '{rhs}' (expected 2 floats u,v)"
+                    ));
+                }
+                let uv = if uv_vals[0].abs() > 1.5 || uv_vals[1].abs() > 1.5 {
+                    [uv_vals[0] / ref_w.max(1.0), uv_vals[1] / ref_h.max(1.0)]
+                } else {
+                    [uv_vals[0], uv_vals[1]]
+                };
+                landmarks.push(FitLandmark {
+                    label: opt_label.unwrap_or(default_label),
+                    world,
+                    uv,
+                });
+            }
+        }
+        let solved = solve_camera_pnp(&landmarks, opts.width, opts.height, &opts, fov_ov.is_some())?;
+        opts.yaw_deg = solved.yaw_deg;
+        opts.pitch_deg = solved.pitch_deg;
+        opts.fov_deg = solved.fov_deg;
+        opts.target = Some(solved.target);
+        opts.distance = Some(solved.distance);
+        opts.offset = solved.offset;
+        println!(
+            "PNP solved: yaw={:.2} pitch={:.2} fov={:.2} target={:.3},{:.3},{:.3} dist={:.3} offset={:.4},{:.4} rmse={:.2}px max={:.2}px",
+            solved.yaw_deg,
+            solved.pitch_deg,
+            solved.fov_deg,
+            solved.target.x,
+            solved.target.y,
+            solved.target.z,
+            solved.distance,
+            solved.offset[0],
+            solved.offset[1],
+            solved.rmse_px,
+            solved.max_err_px,
+        );
+        for r in &solved.residuals {
+            println!(
+                "  pin {:<12} target=({:.3},{:.3}) proj=({:.3},{:.3}) err={:.1}px",
+                r.label, r.target_uv[0], r.target_uv[1], r.proj_uv[0], r.proj_uv[1], r.err_px
+            );
+        }
+        opts.fit_pins = solved.residuals;
+    }
+
+    if let Some(ref cname) = save_camera_name {
+        let preset = SavedCamera {
+            yaw: opts.yaw_deg,
+            pitch: opts.pitch_deg,
+            fov: opts.fov_deg,
+            fill: opts.fill,
+            ortho: opts.ortho,
+            target: opts.target,
+            distance: opts.distance,
+            offset: opts.offset,
+        };
+        save_camera_preset(&cam_file, cname, &preset)?;
+    }
 
     for (mname, w) in &cli_morphs {
         if let Some(m) = parsed.mesh.morphs.iter_mut().find(|m| m.name == *mname) {
@@ -1702,8 +1810,8 @@ USAGE:
   artisan mesh <file.mdl> [-p <pal>] [-o <out.glb|.gltf>] [--ext-pal <prefix>]
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
                [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>] [--only ids] [--hide ids]
-               [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette]
-               [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
+               [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid]
+               [--fit-pts "[label:]x,y,z=u,v; ..."] [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
                [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
@@ -1812,8 +1920,8 @@ Universal flags:
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
 CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --lattice  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
-            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette
-            --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
+            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette|contour|wire|grid
+            --fit-pts "[label:]x,y,z=u,v; ..."  --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
 "#
         );
     }

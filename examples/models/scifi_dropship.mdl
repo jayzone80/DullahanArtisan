@@ -2,52 +2,53 @@ pal ../scifi_dropship_palette.pal
 ao strength=0.62 radius=1.10 samples=32
 
 # Industrial Sci-Fi Cargo Dropship — Reference-Driven Showcase
-# Authored & silhouette-matched against `scifi_dropship_ref.png` using:
+# Authored & matched against `scifi_dropship_ref.png` using:
+#   artisan mesh scifi_dropship.mdl --ref scifi_dropship_ref.png --compare grid --render grid.png
+#   artisan mesh scifi_dropship.mdl --ref scifi_dropship_ref.png --compare contour --camera hero_ref --render contour.png
 #   artisan mesh scifi_dropship.mdl --ref scifi_dropship_ref.png --compare side-by-side --camera hero_ref --render compare.png
-#   artisan mesh scifi_dropship.mdl --ref scifi_dropship_ref.png --compare silhouette --camera hero_ref --render silhouette.png
 #   artisan mesh scifi_dropship.mdl --mode matcap --camera hero_ref --render matcap.png
 
 # ============================================================================
 # 1. Main Armored Fuselage (Chunky Chamfered Octagonal Cargo Bay + Rear Collar)
 # ============================================================================
 grp @fuselage 0,0,0
-  # Central orange-ochre armored cargo bay (Z = -1.58 .. +0.82, length = 2.40m)
-  pri hull_orange 0,0,-0.38 2.40 -0.72:0.60,0.72:0.60,1.12:0.96,1.12:1.92,0.74:2.34,-0.74:2.34,-1.12:1.92,-1.12:0.96 bev=0.032 wn=1 grad=y:0.06..0.95
+  # Central orange-ochre armored cargo bay (Z = -1.62 .. +0.64, length = 2.26m)
+  pri hull_orange 0,0,-0.49 2.26 -0.66:0.52,0.66:0.52,1.02:0.84,1.02:1.92,0.66:2.34,-0.66:2.34,-1.02:1.92,-1.02:0.84 bev=0.030 wn=1 grad=y:0.06..0.95
 
   # Recessed vertical side cargo bay doors & panel seams (m=x)
-  box frame_dark  1.12,1.44,-0.38 0.05,0.92,2.08 m=x bev=0.010 wn=1
-  box hull_orange 1.15,1.44,-1.04 0.06,0.84,0.60 m=x bev=0.016 wn=1 grad=y:0.10..0.92
-  box hull_orange 1.15,1.44,-0.38 0.06,0.84,0.60 m=x bev=0.016 wn=1 grad=y:0.10..0.92
-  box hull_orange 1.15,1.44,0.28  0.06,0.84,0.60 m=x bev=0.016 wn=1 grad=y:0.10..0.92
+  box frame_dark  1.02,1.38,-0.49 0.05,1.00,1.94 m=x bev=0.010 wn=1
+  box hull_orange 1.05,1.38,-1.12 0.06,0.92,0.56 m=x bev=0.016 wn=1 grad=y:0.10..0.92
+  box hull_orange 1.05,1.38,-0.49 0.06,0.92,0.56 m=x bev=0.016 wn=1 grad=y:0.10..0.92
+  box hull_orange 1.05,1.38,0.14  0.06,0.92,0.56 m=x bev=0.016 wn=1 grad=y:0.10..0.92
 
   # Upper shoulder 45-deg chamfered armor plates (3-panel segmented roof slope)
-  box hull_orange 0.95,2.15,-1.02 0.44,0.08,0.64 m=x r=0,0,-47 bev=0.014 wn=1 grad=y:0.25..0.96
-  box hull_orange 0.95,2.15,-0.34 0.44,0.08,0.64 m=x r=0,0,-47 bev=0.014 wn=1 grad=y:0.25..0.96
-  box hull_orange 0.95,2.15,0.34  0.44,0.08,0.64 m=x r=0,0,-47 bev=0.014 wn=1 grad=y:0.25..0.96
+  box hull_orange 0.86,2.14,-1.10 0.44,0.08,0.58 m=x r=0,0,-48 bev=0.014 wn=1 grad=y:0.25..0.96
+  box hull_orange 0.86,2.14,-0.48 0.44,0.08,0.58 m=x r=0,0,-48 bev=0.014 wn=1 grad=y:0.25..0.96
+  box hull_orange 0.86,2.14,0.14  0.44,0.08,0.58 m=x r=0,0,-48 bev=0.014 wn=1 grad=y:0.25..0.96
 
   # Dark gunmetal underside keel, armored lower rails & belly vent
-  box frame_dark  0,0.58,-0.38   1.42,0.14,2.50 bev=0.024 wn=1
-  box metal_grey  0,0.51,-0.38   1.02,0.10,2.14 bev=0.018 wn=1
-  box frame_dark  0.93,0.77,-0.38 0.36,0.10,2.36 m=x r=0,0,43 bev=0.014 wn=1
+  box frame_dark  0,0.50,-0.49   1.32,0.14,2.38 bev=0.024 wn=1
+  box metal_grey  0,0.43,-0.49   0.94,0.10,2.04 bev=0.018 wn=1
+  box frame_dark  0.84,0.67,-0.49 0.34,0.10,2.24 m=x r=0,0,43 bev=0.014 wn=1
 
   # Heavy dark gunmetal octagonal structural roll-cage ribs (front & rear!)
-  pri frame_dark  0,0,0.84  0.28 -0.78:0.54,0.78:0.54,1.21:0.94,1.21:1.98,0.79:2.44,-0.79:2.44,-1.21:1.98,-1.21:0.94 bev=0.026 wn=1 grad=y:0.0..1.0
-  pri frame_dark  0,0,-1.62 0.26 -0.78:0.54,0.78:0.54,1.20:0.94,1.20:1.98,0.79:2.43,-0.79:2.43,-1.20:1.98,-1.20:0.94 bev=0.026 wn=1 grad=y:0.0..1.0
+  pri frame_dark  0,0,0.64  0.30 -0.71:0.46,0.71:0.46,1.11:0.82,1.11:1.98,0.71:2.44,-0.71:2.44,-1.11:1.98,-1.11:0.82 bev=0.026 wn=1 grad=y:0.0..1.0
+  pri frame_dark  0,0,-1.64 0.26 -0.71:0.46,0.71:0.46,1.10:0.82,1.10:1.98,0.71:2.43,-0.71:2.43,-1.10:1.98,-1.10:0.82 bev=0.026 wn=1 grad=y:0.0..1.0
 
-  # Rear off-white bulkhead collar, orange side armor & tapered dark transom (Z = -1.75 .. -2.58)
-  pri hull_white  0,0,-2.04 0.60 -0.70:0.64,0.70:0.64,1.08:0.98,1.08:1.90,0.72:2.32,-0.72:2.32,-1.08:1.90,-1.08:0.98 bev=0.028 wn=1 grad=y:0.10..0.96
-  box hull_orange 1.07,1.42,-2.04 0.08,0.68,0.48 m=x bev=0.016 wn=1 grad=y:0.15..0.92
-  pri frame_dark  0,0,-2.44 0.28 -0.60:0.72,0.60:0.72,0.94:1.02,0.94:1.82,0.62:2.18,-0.62:2.18,-0.94:1.82,-0.94:1.02 bev=0.024 wn=1 grad=y:0.0..0.9
+  # Rear off-white bulkhead collar, orange side armor & tapered dark transom (Z = -1.77 .. -2.66)
+  pri hull_white  0,0,-2.08 0.64 -0.64:0.56,0.64:0.56,1.00:0.88,1.00:1.90,0.66:2.34,-0.66:2.34,-1.00:1.90,-1.00:0.88 bev=0.028 wn=1 grad=y:0.10..0.96
+  box hull_orange 0.99,1.40,-2.08 0.08,0.74,0.50 m=x bev=0.016 wn=1 grad=y:0.15..0.92
+  pri frame_dark  0,0,-2.52 0.28 -0.56:0.66,0.56:0.66,0.88:0.96,0.88:1.82,0.58:2.18,-0.58:2.18,-0.88:1.82,-0.88:0.96 bev=0.024 wn=1 grad=y:0.0..0.9
   # Rear armored cargo ramp door seam, reinforcement ribs & twin rear marker lights
-  box metal_grey     0,1.52,-2.58 1.04,0.78,0.06 bev=0.014 wn=1 grad=y:0.15..0.92
-  box frame_dark     0,1.66,-2.61 0.92,0.08,0.05 bev=0.008 wn=1
-  box frame_dark     0,1.38,-2.61 0.92,0.08,0.05 bev=0.008 wn=1
-  box headlight_glow 0.66,1.88,-2.59 0.14,0.07,0.04 m=x bev=0.006 wn=1
+  box metal_grey     0,1.50,-2.66 0.96,0.78,0.06 bev=0.014 wn=1 grad=y:0.15..0.92
+  box frame_dark     0,1.64,-2.69 0.86,0.08,0.05 bev=0.008 wn=1
+  box frame_dark     0,1.36,-2.69 0.86,0.08,0.05 bev=0.008 wn=1
+  box headlight_glow 0.60,1.86,-2.67 0.14,0.07,0.04 m=x bev=0.006 wn=1
 
   # Twin lower rear main cyan plasma thrusters (peeking cleanly beneath rear hull!)
-  grp 0.46,0.94,-2.66 m=x
-    cyl frame_dark    0,0,0.08 0.27,0.23,0.36 r=90,0,0 seg=16 bev=0.015 wn=1
-    cyl thruster_cyan 0,0,-0.16 0.19,0.22,0.38 r=90,0,0 seg=16 sm=1 grad=z:1.0..0.0
+  grp 0.52,1.04,-2.74 m=x
+    cyl frame_dark    0,0,0.10 0.27,0.23,0.34 r=90,0,0 seg=16 bev=0.015 wn=1
+    cyl thruster_cyan 0,0,-0.16 0.19,0.22,0.42 r=90,0,0 seg=16 sm=1 grad=z:1.0..0.0
     cyl frame_dark    0,0,-0.18 0.23,0.23,0.05 r=90,0,0 seg=16 cap=0
   end
 end
@@ -58,117 +59,109 @@ end
 grp @nose_cockpit 0,0,0
   # Crisp faceted off-white armored nose cowl (hard-surface planes matching ref)
   skin hull_white 0,0,0 m=x cap=1
-    ring z=0.94  0:0.60,0.72:0.60,1.10:0.96,1.10:1.90,0.74:2.32,0:2.32
-    ring z=1.24  0:0.62,0.68:0.62,1.04:0.98,1.04:1.84,0.68:2.28,0:2.28
-    ring z=1.94  0:0.72,0.56:0.72,0.88:1.00,0.88:1.40,0.54:1.56,0:1.56
-    ring z=2.34  0:0.84,0.42:0.84,0.64:1.08,0.64:1.32,0.38:1.44,0:1.44
+    ring z=0.74  0:0.52,0.66:0.52,1.01:0.84,1.01:1.90,0.66:2.32,0:2.32
+    ring z=1.02  0:0.54,0.62:0.54,0.96:0.88,0.96:1.86,0.62:2.29,0:2.29
+    ring z=1.84  0:0.64,0.50:0.64,0.80:0.94,0.80:1.42,0.48:1.58,0:1.58
+    ring z=2.22  0:0.78,0.38:0.78,0.56:1.02,0.56:1.34,0.34:1.46,0:1.46
   end
 
   # Flush-sloped orange-ochre lower side nose armor cheeks hugging the lower nose (m=x)
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.10..0.95
-    ring z=0.96  0.74:0.62,1.12:0.98,1.12:1.66,1.02:1.66
-    ring z=1.74  0.66:0.72,0.96:1.00,0.96:1.36,0.86:1.36
+    ring z=0.76  0.68:0.54,1.03:0.86,1.03:1.72,0.94:1.72
+    ring z=1.56  0.60:0.66,0.89:0.94,0.89:1.38,0.79:1.38
   end
   # Dark recessed side cheek armor seam trim
-  box frame_dark 1.06,1.26,1.26 0.04,0.36,0.05 m=x r=0,-12,0
+  box frame_dark 0.97,1.24,1.08 0.04,0.42,0.05 m=x r=0,-12,0
 
   # Bold protruding hexagonal nose bumper brow & recessed angled dark chin scoop
-  pri hull_white 0,0,2.34 0.14 -0.26:0.94,0.26:0.94,0.31:1.12,0.24:1.36,-0.24:1.36,-0.31:1.12 bev=0.018 wn=1 grad=y:0.20..0.98
-  box frame_dark  0,0.86,2.24 0.78,0.30,0.32 r=-24,0,0 bev=0.022 wn=1
-  box intake_dark 0,0.81,2.34 0.56,0.18,0.18 r=-24,0,0 bev=0.010 wn=1
+  pri hull_white 0,0,2.22 0.14 -0.24:0.90,0.24:0.90,0.29:1.11,0.22:1.37,-0.22:1.37,-0.29:1.11 bev=0.018 wn=1 grad=y:0.20..0.98
+  box frame_dark  0,0.80,2.12 0.72,0.30,0.32 r=-24,0,0 bev=0.022 wn=1
+  box intake_dark 0,0.75,2.22 0.52,0.18,0.18 r=-24,0,0 bev=0.010 wn=1
 
   # Twin crisp recessed dark headlight pods flanking the nose brow, each with dual glowing LEDs!
-  grp 0.46,1.18,2.23 m=x r=-8,28,0
+  grp 0.44,1.19,2.16 m=x r=-8,28,0
     box frame_dark     0,0,0       0.32,0.21,0.17 bev=0.014 wn=1
-    box intake_dark    0,0,0.05    0.26,0.14,0.11
-    ico headlight_glow -0.056,0,0.100 0.038 sub=1 sm=1
-    ico headlight_glow  0.056,0,0.100 0.038 sub=1 sm=1
+    box intake_dark    0,0,0.055   0.26,0.14,0.11
+    ico headlight_glow -0.054,0,0.105 0.036 sub=1 sm=1
+    ico headlight_glow  0.054,0,0.105 0.036 sub=1 sm=1
   end
 
-  # Flush sloped FRONT cockpit windshield (exact skin aligned to nose slope z=1.24..1.94!)
-  # Top edge at z=1.28: y=2.24, half-w=0.44 | Bottom edge at z=1.90: y=1.60, half-w=0.48
+  # Flush sloped FRONT cockpit windshield (exact skin aligned to nose slope z=1.02..1.84!)
   skin cabin_dark 0,0,0 m=x cap=1
-    ring z=1.28  0:2.22,0.44:2.22,0.46:2.27,0:2.27
-    ring z=1.90  0:1.57,0.48:1.57,0.50:1.62,0:1.62
+    ring z=1.06  0:2.24,0.42:2.24,0.44:2.29,0:2.29
+    ring z=1.80  0:1.58,0.45:1.58,0.47:1.63,0:1.63
   end
   skin glass_canopy 0,0,0 m=x cap=1
-    ring z=1.31  0:2.22,0.41:2.22,0.42:2.26,0:2.26
-    ring z=1.87  0:1.60,0.45:1.60,0.46:1.64,0:1.64
+    ring z=1.09  0:2.24,0.39:2.24,0.40:2.28,0:2.28
+    ring z=1.77  0:1.61,0.42:1.61,0.43:1.65,0:1.65
   end
-  # Orange-ochre canopy perimeter bezel (top, bottom, and twin angled A-pillars — clean open front glass!)
+  # Orange-ochre canopy perimeter bezel (top, bottom, and twin angled A-pillars)
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.20..0.98
-    ring z=1.24  0:2.26,0.54:2.26,0.54:2.33,0:2.33
-    ring z=1.32  0:2.18,0.53:2.18,0.53:2.26,0:2.26
+    ring z=1.02  0:2.28,0.52:2.28,0.52:2.35,0:2.35
+    ring z=1.10  0:2.20,0.51:2.20,0.51:2.28,0:2.28
   end
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.15..0.90
-    ring z=1.86  0:1.61,0.55:1.61,0.55:1.69,0:1.69
-    ring z=1.95  0:1.52,0.54:1.52,0.54:1.60,0:1.60
+    ring z=1.76  0:1.62,0.51:1.62,0.51:1.70,0:1.70
+    ring z=1.85  0:1.53,0.50:1.53,0.50:1.61,0:1.61
   end
   # Left & right A-pillar orange mullions separating front windshield from side windows (m=x)
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.20..0.96
-    ring z=1.26  0.41:2.23,0.53:2.23,0.55:2.31,0.43:2.31
-    ring z=1.93  0.45:1.54,0.54:1.54,0.56:1.62,0.47:1.62
+    ring z=1.04  0.39:2.25,0.50:2.25,0.52:2.33,0.41:2.33
+    ring z=1.83  0.42:1.55,0.50:1.55,0.52:1.63,0.44:1.63
   end
 
   # Flush sloped SIDE trapezoid cockpit windows hugging the exact upper-side nose bevel (m=x)!
-  # Bevel spans (1.04,1.84)-(0.68,2.28) at z=1.24 to (0.88,1.40)-(0.54,1.56) at z=1.94.
-  # Dark cabin recess + tinted glass pane directly on the bevel face:
   skin cabin_dark 0,0,0 m=x cap=1
-    ring z=1.29  0.97:1.87,0.68:2.21,0.72:2.24,1.01:1.90
-    ring z=1.88  0.84:1.45,0.57:1.58,0.60:1.61,0.87:1.48
+    ring z=1.07  0.90:1.89,0.62:2.23,0.66:2.26,0.94:1.92
+    ring z=1.78  0.76:1.46,0.51:1.59,0.54:1.62,0.79:1.49
   end
   skin glass_canopy 0,0,0 m=x cap=1
-    ring z=1.31  0.96:1.89,0.70:2.20,0.73:2.22,0.99:1.91
-    ring z=1.86  0.83:1.47,0.58:1.58,0.61:1.60,0.86:1.49
+    ring z=1.09  0.89:1.91,0.64:2.22,0.67:2.24,0.92:1.93
+    ring z=1.76  0.75:1.48,0.52:1.59,0.55:1.61,0.78:1.50
   end
   # Crisp orange-ochre side window perimeter bars + diagonal center window mullion (m=x)
-  # Lower sill bar
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.15..0.92
-    ring z=1.26  1.01:1.81,0.94:1.89,0.98:1.92,1.05:1.84
-    ring z=1.91  0.87:1.40,0.81:1.45,0.84:1.48,0.90:1.43
+    ring z=1.04  0.94:1.83,0.87:1.91,0.91:1.94,0.98:1.86
+    ring z=1.81  0.79:1.41,0.73:1.46,0.76:1.49,0.82:1.44
   end
-  # Upper brow bar
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.25..0.98
-    ring z=1.26  0.71:2.19,0.64:2.27,0.68:2.30,0.75:2.22
-    ring z=1.91  0.60:1.55,0.53:1.59,0.56:1.62,0.63:1.58
+    ring z=1.04  0.65:2.21,0.58:2.29,0.62:2.32,0.69:2.24
+    ring z=1.81  0.54:1.56,0.47:1.60,0.50:1.63,0.57:1.59
   end
-  # Rear vertical side pillar
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.20..0.95
-    ring z=1.25  1.02:1.82,0.66:2.26,0.70:2.29,1.06:1.85
-    ring z=1.32  1.00:1.78,0.65:2.20,0.69:2.23,1.04:1.81
+    ring z=1.03  0.95:1.84,0.60:2.28,0.64:2.31,0.99:1.87
+    ring z=1.10  0.93:1.80,0.59:2.22,0.63:2.25,0.97:1.83
   end
-  # Center diagonal side-window divider mullion (splits main side window + front quarter pane!)
   skin hull_orange 0,0,0 m=x cap=1 grad=y:0.20..0.95
-    ring z=1.54  0.94:1.68,0.65:1.95,0.71:2.01,1.00:1.74
-    ring z=1.62  0.92:1.62,0.63:1.89,0.69:1.95,0.98:1.68
+    ring z=1.38  0.86:1.68,0.59:1.96,0.65:2.02,0.92:1.74
+    ring z=1.46  0.84:1.62,0.57:1.90,0.63:1.96,0.90:1.68
   end
 
   # Top dark cockpit hatch recess behind canopy brow
-  box frame_dark 0,2.33,1.14 0.54,0.06,0.22 bev=0.010 wn=1
+  box frame_dark 0,2.33,0.90 0.48,0.06,0.20 bev=0.010 wn=1
 end
 
 # ============================================================================
 # 3. Dorsal Spine Hump, Mid-Roof Sensor Turret Mast & Twin Swept-Back Tail Fins
 # ============================================================================
 grp @dorsal 0,0,0
-  # Chamfered orange-ochre dorsal spine fairing (Z = -1.15 .. +0.68)
-  pri hull_orange 0,0,-0.24 1.82 -0.60:2.32,0.60:2.32,0.46:2.58,-0.46:2.58 bev=0.024 wn=1 grad=y:0.15..0.96
+  # Chamfered orange-ochre dorsal spine fairing (Z = -1.24 .. +0.46)
+  pri hull_orange 0,0,-0.39 1.70 -0.52:2.32,0.52:2.32,0.40:2.52,-0.40:2.52 bev=0.024 wn=1 grad=y:0.15..0.96
   # Forward recessed dorsal intake vent
-  box intake_dark 0,2.46,0.68 0.74,0.14,0.14 r=22,0,0 bev=0.008 wn=1
+  box intake_dark 0,2.43,0.46 0.62,0.12,0.14 r=22,0,0 bev=0.008 wn=1
 
-  # Mid-roof raised turret pedestal & optical sensor turret (Z = -0.46 — aligned with ref!)
-  box hull_orange 0,2.63,-0.46 0.66,0.14,0.62 bev=0.018 wn=1 grad=y:0.20..0.96
-  cyl frame_dark  0,2.70,-0.46 0.17,0.14,0.13 seg=12 a=b
-  box metal_grey  0,2.98,-0.46 0.30,0.38,0.26 bev=0.026 wn=1 grad=y:0.15..0.96
-  box hull_white  0,2.98,-0.34 0.22,0.30,0.06 bev=0.014 wn=1 grad=y:0.20..0.98
-  box sensor_lens 0,2.98,-0.30 0.12,0.22,0.04 bev=0.006 wn=1
-  box metal_grey  0.20,2.88,-0.48 0.14,0.09,0.14 m=x bev=0.010 wn=1
+  # Mid-roof raised turret pedestal & optical sensor turret (Z = -0.54)
+  box hull_orange 0,2.57,-0.54 0.56,0.12,0.52 bev=0.018 wn=1 grad=y:0.20..0.96
+  cyl frame_dark  0,2.63,-0.54 0.15,0.13,0.13 seg=12 a=b
+  box metal_grey  0,2.92,-0.54 0.28,0.38,0.24 bev=0.026 wn=1 grad=y:0.15..0.96
+  box hull_white  0,2.92,-0.43 0.21,0.30,0.06 bev=0.014 wn=1 grad=y:0.20..0.98
+  box sensor_lens 0,2.92,-0.39 0.11,0.22,0.04 bev=0.006 wn=1
+  box metal_grey  0.19,2.82,-0.56 0.14,0.09,0.14 m=x bev=0.010 wn=1
 
   # Twin SWEPT-BACK orange-ochre vertical tail stabilizers with off-white trailing trim (m=x)
-  # Note: after r=0,90,0, +2D_X maps to -Z (backward sweep)!
-  grp 0.72,2.24,-2.08 m=x r=0,0,-18
-    pri hull_orange 0,0,0 0.11 -0.44:0.00,0.44:0.00,0.94:1.12,0.40:1.12 r=0,90,0 bev=0.016 wn=1 grad=y:0.10..0.96
-    pri hull_white  0,0,0 0.125 0.26:0.08,0.40:0.08,0.87:1.04,0.69:1.04 r=0,90,0 bev=0.008 wn=1 grad=y:0.20..0.98
+  grp 0.60,2.24,-2.10 m=x r=0,0,-5
+    pri hull_orange 0,0,0 0.11 -0.40:0.00,0.44:0.00,0.88:0.96,0.36:0.96 r=0,90,0 bev=0.016 wn=1 grad=y:0.10..0.96
+    pri hull_white  0,0,0 0.125 0.22:0.08,0.39:0.08,0.81:0.89,0.63:0.89 r=0,90,0 bev=0.008 wn=1 grad=y:0.20..0.98
   end
 end
 
@@ -177,26 +170,26 @@ end
 # ============================================================================
 grp @wing_nacelles 0,0,0 m=x
   # Clean beveled off-white shoulder wing pylon plugging cleanly behind the turbine intake!
-  box hull_white  1.42,1.76,-1.10 0.94,0.19,0.78 r=0,0,-8 bev=0.024 wn=1 grad=y:0.20..0.98
-  box frame_dark  1.34,1.66,-1.10 0.72,0.12,0.66 r=0,0,-8 bev=0.014 wn=1
+  box hull_white  1.46,1.88,-0.64 1.12,0.19,0.74 r=0,0,-5 bev=0.024 wn=1 grad=y:0.20..0.98
+  box frame_dark  1.38,1.78,-0.64 0.88,0.12,0.62 r=0,0,-5 bev=0.014 wn=1
 
-  # Chunky VTOL thruster nacelle pod centered at X=+2.00, Y=1.58, Z=-1.04
-  grp 2.00,1.58,-1.04
+  # Chunky VTOL thruster nacelle pod centered at X=+2.20, Y=1.76, Z=-0.56
+  grp 2.20,1.76,-0.56
     # Chamfered orange-ochre rectangular armor cowling
-    box hull_orange 0,0,-0.16 0.72,0.72,1.28 bev=0.048 wn=1 grad=y:0.10..0.96
-    box frame_dark  0,0,-0.16 0.76,0.12,1.02 bev=0.012 wn=1
+    box hull_orange 0,0,-0.16 0.72,0.72,1.14 bev=0.048 wn=1 grad=y:0.10..0.96
+    box frame_dark  0,0,-0.16 0.76,0.12,0.92 bev=0.012 wn=1
     # Hollow circular dark gunmetal front turbine intake shroud + deep recessed dark throat!
-    lat frame_dark  0,0,0.58 0.36:-0.18,0.41:-0.08,0.41:0.15,0.36:0.20,0.30:0.15,0.30:-0.12 r=90,0,0 seg=20 cap=0 sm=1
-    cyl intake_dark 0,0,0.46 0.30,0.30,0.16 r=90,0,0 seg=18
-    cyl metal_grey  0,0,0.52 0.08,0.02,0.16 r=90,0,0 seg=10 sm=1
+    lat frame_dark  0,0,0.50 0.36:-0.18,0.41:-0.08,0.41:0.15,0.36:0.20,0.30:0.15,0.30:-0.12 r=90,0,0 seg=20 cap=0 sm=1
+    cyl intake_dark 0,0,0.38 0.30,0.30,0.16 r=90,0,0 seg=18
+    cyl metal_grey  0,0,0.44 0.08,0.02,0.16 r=90,0,0 seg=10 sm=1
     # Glowing HDR cyan plasma rear thruster nozzle extending prominently past the cowling!
-    cyl frame_dark    0,0,-0.86 0.32,0.28,0.26 r=90,0,0 seg=16 bev=0.015 wn=1
-    cyl thruster_cyan 0,0,-1.14 0.24,0.27,0.46 r=90,0,0 seg=16 sm=1 grad=z:1.0..0.0
-    cyl frame_dark    0,0,-1.14 0.27,0.27,0.06 r=90,0,0 seg=16 cap=0
+    cyl frame_dark    0,0,-0.80 0.31,0.27,0.26 r=90,0,0 seg=16 bev=0.015 wn=1
+    cyl thruster_cyan 0,0,-1.04 0.23,0.26,0.42 r=90,0,0 seg=16 sm=1 grad=z:1.0..0.0
+    cyl frame_dark    0,0,-1.04 0.26,0.26,0.06 r=90,0,0 seg=16 cap=0
     # Stubby downward-canted swept-back outer winglet extending past the nacelle!
-    grp 0.34,-0.02,-0.14 r=0,0,-20
-      pri hull_orange 0,0,0 0.11 0.00:0.34,0.00:-0.38,1.08:-0.72,1.08:-0.20 r=90,0,0 bev=0.015 wn=1 grad=x:0.10..0.96
-      pri hull_white  0,0,0 0.12 0.04:-0.28,0.04:-0.38,1.04:-0.70,1.04:-0.58 r=90,0,0 bev=0.008 wn=1 grad=y:0.25..0.98
+    grp 0.34,-0.09,0.02 r=0,0,-26
+      pri hull_orange 0,0,0 0.11 0.00:0.38,0.00:-0.28,0.74:-0.56,0.74:-0.10 r=90,0,0 bev=0.015 wn=1 grad=x:0.10..0.96
+      pri hull_white  0,0,0 0.12 0.04:-0.18,0.04:-0.28,0.70:-0.54,0.70:-0.44 r=90,0,0 bev=0.008 wn=1 grad=y:0.25..0.98
     end
   end
 end
@@ -205,23 +198,23 @@ end
 # 5. Sturdy Armored Landing Skids (Single Center Nose Skid + Splayed Rear Skids)
 # ============================================================================
 grp @landing_gear 0,0,0
-  # Forward centered armored nose landing skid under nose chin (Z = +1.36)
-  grp 0,0,1.36
+  # Forward centered armored nose landing skid under nose chin (Z = +1.48)
+  grp 0,0,1.48
     # Twin angled struts descending from nose keel onto a single sturdy central ski pad
-    box metal_grey 0.16,0.36,-0.06 0.13,0.56,0.22 m=x r=22,0,0 bev=0.014 wn=1
-    cyl frame_dark 0.16,0.32,0.12  0.032,0.032,0.48 m=x r=14,0,0 seg=8
-    box frame_dark 0,0.12,0.00     0.44,0.10,0.24 bev=0.012 wn=1
-    box metal_grey 0,0.00,0.02     0.46,0.08,0.92 a=b bev=0.016 wn=1 grad=y:0.15..0.95
-    box metal_grey 0,0.08,0.52     0.44,0.07,0.22 r=-28,0,0 bev=0.012 wn=1
+    box metal_grey 0.13,0.32,-0.04 0.11,0.50,0.19 m=x r=18,0,0 bev=0.014 wn=1
+    cyl frame_dark 0.13,0.29,0.11  0.026,0.026,0.42 m=x r=14,0,0 seg=8
+    box frame_dark 0,0.11,0.00     0.34,0.09,0.21 bev=0.012 wn=1
+    box metal_grey 0,0.00,0.00     0.34,0.07,0.84 a=b bev=0.016 wn=1 grad=y:0.15..0.95
+    box metal_grey 0,0.07,0.46     0.32,0.06,0.19 r=-28,0,0 bev=0.012 wn=1
   end
 
-  # Rear splayed heavy landing skids (Z = -1.56, X = ±1.12, mirrored X)
-  grp 1.12,0,-1.56 m=x
-    box frame_dark  -0.20,0.68,0 0.30,0.24,0.40 bev=0.018 wn=1
-    box metal_grey  -0.06,0.40,0 0.22,0.64,0.32 r=0,0,28 bev=0.018 wn=1 grad=y:0.15..0.95
-    box hull_orange -0.10,0.48,0.15 0.16,0.26,0.05 r=0,0,28 bev=0.008 wn=1
-    box metal_grey   0.06,0.00,0.00 0.30,0.08,1.06 a=b bev=0.014 wn=1 grad=y:0.15..0.95
-    box metal_grey   0.06,0.08,0.58 0.28,0.07,0.22 r=-28,0,0 bev=0.012 wn=1
-    box frame_dark   0.06,0.10,0.00 0.22,0.12,0.34 bev=0.010 wn=1
+  # Rear splayed heavy landing skids (Z = -1.56, X = ±1.06, mirrored X)
+  grp 1.06,0,-1.56 m=x
+    box frame_dark  -0.18,0.64,0 0.28,0.22,0.38 bev=0.018 wn=1
+    box metal_grey  -0.05,0.38,0 0.20,0.60,0.30 r=0,0,28 bev=0.018 wn=1 grad=y:0.15..0.95
+    box hull_orange -0.09,0.46,0.14 0.15,0.24,0.05 r=0,0,28 bev=0.008 wn=1
+    box metal_grey   0.06,0.00,0.00 0.28,0.07,0.96 a=b bev=0.014 wn=1 grad=y:0.15..0.95
+    box metal_grey   0.06,0.07,0.53 0.26,0.06,0.20 r=-28,0,0 bev=0.012 wn=1
+    box frame_dark   0.06,0.09,0.00 0.20,0.11,0.32 bev=0.010 wn=1
   end
 end
