@@ -435,6 +435,8 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut save_camera_name: Option<String> = None;
     let mut yaw_ov: Option<f32> = None;
     let mut pitch_ov: Option<f32> = None;
+    let mut roll_ov: Option<f32> = None;
+    let mut fit_roll = false;
     let mut fov_ov: Option<f32> = None;
     let mut fill_ov: Option<f32> = None;
     let mut ortho_ov: Option<bool> = None;
@@ -537,6 +539,11 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                 i += 1;
                 pitch_ov = Some(args.get(i).ok_or("--pitch requires deg")?.parse().map_err(|_| "bad --pitch")?);
             }
+            "--roll" => {
+                i += 1;
+                roll_ov = Some(args.get(i).ok_or("--roll requires deg")?.parse().map_err(|_| "bad --roll")?);
+            }
+            "--fit-roll" => fit_roll = true,
             "--fov" => {
                 i += 1;
                 fov_ov = Some(args.get(i).ok_or("--fov requires deg")?.parse().map_err(|_| "bad --fov")?);
@@ -760,6 +767,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
         let preset = load_camera_preset(&cam_file, cname)?;
         opts.yaw_deg = preset.yaw;
         opts.pitch_deg = preset.pitch;
+        opts.roll_deg = preset.roll;
         opts.fov_deg = preset.fov;
         opts.fill = preset.fill;
         opts.ortho = preset.ortho;
@@ -769,6 +777,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     }
     if let Some(v) = yaw_ov { opts.yaw_deg = v; }
     if let Some(v) = pitch_ov { opts.pitch_deg = v; }
+    if let Some(v) = roll_ov { opts.roll_deg = v; }
     if let Some(v) = fov_ov { opts.fov_deg = v; }
     if let Some(v) = fill_ov { opts.fill = v; }
     if let Some(v) = ortho_ov { opts.ortho = v; }
@@ -876,22 +885,25 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                 });
             }
         }
-        let solved = solve_camera_pnp(&landmarks, opts.width, opts.height, &opts, fov_ov.is_some())?;
+        let solved = solve_camera_pnp(&landmarks, opts.width, opts.height, &opts, fov_ov.is_some(), fit_roll)?;
         opts.yaw_deg = solved.yaw_deg;
         opts.pitch_deg = solved.pitch_deg;
+        opts.roll_deg = solved.roll_deg;
         opts.fov_deg = solved.fov_deg;
         opts.target = Some(solved.target);
         opts.distance = Some(solved.distance);
         opts.offset = solved.offset;
         let fov_tag = if solved.fov_locked { "fixed" } else { "free" };
+        let roll_tag = if solved.roll_free { "free" } else { "fixed" };
         let v_str = solved
             .verify_rmse_px
             .map(|vr| format!(" verify_rmse={vr:.2}px"))
             .unwrap_or_default();
         println!(
-            "PNP solved: yaw={:.2} pitch={:.2} fov={:.2}({fov_tag}) target={:.3},{:.3},{:.3} dist={:.3} offset={:.4},{:.4} rmse={:.2}px max={:.2}px{v_str}",
+            "PNP solved: yaw={:.2} pitch={:.2} roll={:.2}({roll_tag}) fov={:.2}({fov_tag}) target={:.3},{:.3},{:.3} dist={:.3} offset={:.4},{:.4} rmse={:.2}px max={:.2}px{v_str}",
             solved.yaw_deg,
             solved.pitch_deg,
+            solved.roll_deg,
             solved.fov_deg,
             solved.target.x,
             solved.target.y,
@@ -919,6 +931,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
         let preset = SavedCamera {
             yaw: opts.yaw_deg,
             pitch: opts.pitch_deg,
+            roll: opts.roll_deg,
             fov: opts.fov_deg,
             fill: opts.fill,
             ortho: opts.ortho,
@@ -1602,6 +1615,10 @@ fn cmd_terrain(args: &[String]) -> Result<(), String> {
                 i += 1;
                 render_opts.pitch_deg = args.get(i).ok_or("--pitch requires deg")?.parse().map_err(|_| "bad --pitch")?;
             }
+            "--roll" => {
+                i += 1;
+                render_opts.roll_deg = args.get(i).ok_or("--roll requires deg")?.parse().map_err(|_| "bad --roll")?;
+            }
             "--wire" | "--wireframe" => render_opts.wireframe = true,
             a if !a.starts_with('-') && input_ter.is_none() => input_ter = Some(PathBuf::from(a)),
             other => return Err(format!("unknown terrain arg '{other}'")),
@@ -2130,6 +2147,8 @@ fn parse_size(s: &str) -> Result<(u32, u32), String> {
 struct SavedCamera {
     yaw: f32,
     pitch: f32,
+    /// Absent in camera files written before roll existed: 0 (level).
+    roll: f32,
     fov: f32,
     fill: f32,
     ortho: bool,
@@ -2234,6 +2253,7 @@ fn load_all_cameras(path: &Path) -> Result<std::collections::BTreeMap<String, Sa
         let mut c = SavedCamera {
             yaw: 35.0,
             pitch: 24.0,
+            roll: 0.0,
             fov: 35.0,
             fill: 0.88,
             ortho: false,
@@ -2260,6 +2280,7 @@ fn load_all_cameras(path: &Path) -> Result<std::collections::BTreeMap<String, Sa
             match k.as_str() {
                 "yaw" => if let Ok(v) = read_token(&mut p).parse() { c.yaw = v; },
                 "pitch" => if let Ok(v) = read_token(&mut p).parse() { c.pitch = v; },
+                "roll" => if let Ok(v) = read_token(&mut p).parse() { c.roll = v; },
                 "fov" => if let Ok(v) = read_token(&mut p).parse() { c.fov = v; },
                 "fill" => if let Ok(v) = read_token(&mut p).parse() { c.fill = v; },
                 "ortho" => c.ortho = read_token(&mut p) == "true",
@@ -2338,8 +2359,8 @@ fn save_camera_preset(path: &Path, name: &str, cam: &SavedCamera) -> Result<(), 
         };
         let comma = if idx + 1 < total { "," } else { "" };
         out.push_str(&format!(
-            "  \"{k}\": {{\"yaw\": {:.3}, \"pitch\": {:.3}, \"fov\": {:.3}, \"fill\": {:.3}, \"ortho\": {}, \"target\": {tgt}, \"distance\": {dist}, \"offset\": [{:.4}, {:.4}]}}{comma}\n",
-            c.yaw, c.pitch, c.fov, c.fill, c.ortho, c.offset[0], c.offset[1]
+            "  \"{k}\": {{\"yaw\": {:.3}, \"pitch\": {:.3}, \"roll\": {:.3}, \"fov\": {:.3}, \"fill\": {:.3}, \"ortho\": {}, \"target\": {tgt}, \"distance\": {dist}, \"offset\": [{:.4}, {:.4}]}}{comma}\n",
+            c.yaw, c.pitch, c.roll, c.fov, c.fill, c.ortho, c.offset[0], c.offset[1]
         ));
     }
     out.push_str("}\n");
@@ -2359,10 +2380,10 @@ USAGE:
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
                [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>] [--only ids] [--hide ids]
                [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid] [--crop u0,v0,u1,v1]
-               [--fit-pts "[label[!]:]x,y,z=u,v; ..."] [--probe-pts "[label:]x,y,z; ..."] [--pick "[label:]u,v[>u2,v2]; ..."] [--pick-size 5]
+               [--fit-pts "[label[!]:]x,y,z=u,v; ..." [--fit-roll]] [--probe-pts "[label:]x,y,z; ..."] [--pick "[label:]u,v[>u2,v2]; ..."] [--pick-size 5]
                [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
-               [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
+               [--size WxH] [--yaw D] [--pitch D] [--roll D] [--fov D] [--fill F]
                [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
   artisan sfx <file.sfx> [-k <kit>] [-o <out.wav>] [--var N]
               [--plot <png>] [--size WxH] [--seed S]
@@ -2597,4 +2618,39 @@ CLI:       -o <prefix> -> _basecolor.png, _normal.png, _height.png, _orm.png | -
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_cameras_keep_their_roll_and_older_files_load_level() {
+        let dir = std::env::temp_dir().join(format!("artisan_cam_test_{}", std::process::id()));
+        let path = dir.join("model.cameras.json");
+        let cam = SavedCamera {
+            yaw: 51.5,
+            pitch: -3.7,
+            roll: 1.54,
+            fov: 35.7,
+            fill: 0.88,
+            ortho: false,
+            target: Some(Vec3::new(31.6, 6.3, 8.1)),
+            distance: Some(32.2),
+            offset: [-0.1255, 0.3289],
+        };
+        save_camera_preset(&path, "street", &cam).unwrap();
+        let back = load_camera_preset(&path, "street").unwrap();
+        assert!((back.roll - 1.54).abs() < 1e-3 && (back.yaw - 51.5).abs() < 1e-3);
+
+        // a file written before roll existed
+        std::fs::write(&path, r#"{
+  "old": {"yaw": 10.000, "pitch": 5.000, "fov": 30.000, "fill": 0.880, "ortho": false, "target": null, "distance": null, "offset": [0.0000, 0.0000]}
+}
+"#).unwrap();
+        let old = load_camera_preset(&path, "old").unwrap();
+        assert_eq!(old.roll, 0.0);
+        assert!((old.yaw - 10.0).abs() < 1e-3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
