@@ -1,0 +1,76 @@
+# Stratified Mossy Granite Cliff — Layered cliff outcrops, jagged ridge fractures & ledge moss
+# Replaces faceted low-poly rock meshes + drawn SVG cracks with organic layered cliff geology
+ptex granite_cliff size=1024 tile=3,3 depth=0.26 wrap=xy normal=gl seed=42
+
+# 1. Tectonic warp & rock chipping fields
+warp_lg = fbm scale=2,2   oct=3 gain=0.55 seed=1
+warp_md = fbm scale=4,6   oct=4 gain=0.55 seed=2
+chip_n  = fbm scale=12,16 oct=4 gain=0.55 seed=3
+grain_n = fbm scale=28,16 oct=4 gain=0.5  seed=4
+
+# 2. Primary layered horizontal granite outcrops & stepped cliff ledges
+strata1 = fbm scale=2,8 oct=4 gain=0.55 seed=10
+strata1 = quantize strata1 steps=7 smooth=0.20
+strata1 = dir_warp strata1 by=warp_lg str=0.14 angle=90
+strata1 = dir_warp strata1 by=warp_md str=0.06 angle=0
+strata1 = slope_blur strata1 by=chip_n str=0.032 samples=10 mode=min
+
+# 3. Secondary diagonal rocky outcrops & angular granite faces (ridged fBM + heavy slope-blur)
+outcrop = fbm scale=3,5 oct=4 gain=0.55 ridge=1 seed=20
+outcrop = dir_warp outcrop by=warp_lg str=0.12 angle=20
+outcrop = warp outcrop by=warp_md str=0.05
+outcrop = slope_blur outcrop by=chip_n str=0.038 samples=10 mode=min
+outcrop = slope_blur outcrop by=warp_md str=0.020 samples=8 mode=max
+
+# Blend strata shelves and jagged outcrops together
+rock_h  = height_blend strata1 outcrop offset=-0.04 contrast=0.52
+
+# Organic non-polygonal cliff fissures via sharp inverted ridged noise
+fiss_n  = fbm scale=3,6 oct=4 gain=0.55 ridge=1 seed=28
+fiss_n  = warp fiss_n by=chip_n str=0.035
+crack_m = levels fiss_n in=0.82..0.98 out=0.0..1.0 gamma=0.75
+crack_k = invert crack_m
+
+rock_h  = blend rock_h crack_k mode=mul str=0.58
+rock_h  = blend rock_h grain_n mode=add str=0.08
+height  = auto_levels rock_h
+
+# 4. Derive curvature & HBAO
+curv    = curvature height rad=3.0 str=1.35
+ao      = hbao height rad=0.085 str=1.35 dirs=10
+ao      = levels ao in=0.0..1.0 out=0.18..1.0
+
+# 5. Painterly sunlit granite coloration (cool cliff grey + warm weathered iron buff)
+color_n = fbm scale=3,4 oct=3 gain=0.5 seed=32
+gran_t  = blend height color_n mode=overlay str=0.30
+gran_t  = blend gran_t grain_n mode=soft_light str=0.35
+rock_c  = grad_map gran_t #454a49@0.0 #696f6b@0.28 #8c9089@0.56 #aaa798@0.80 #cac5b4@1.0
+
+# Crisp weathered edge highlights + rich crevice AO
+curv_c  = grad_map curv #2b2f2d@0.0 #808080@0.5 #f2ede0@1.0
+rock_c  = blend rock_c curv_c mode=overlay str=0.46
+ao_c    = grad_map ao #202422@0.0 #ffffff@1.0
+rock_c  = blend rock_c ao_c mode=mul str=0.42
+
+# 6. Lush mountain moss clinging to horizontal shelves & damp fissures
+moss_n  = fbm scale=5,7 oct=4 gain=0.55 seed=35
+moss_hi = fbm scale=24 oct=3 gain=0.5 seed=36
+cav     = invert ao
+moss_m  = blend cav moss_n mode=mul str=1.0
+moss_m  = blend moss_m crack_m mode=max str=0.40
+moss_m  = hist_scan moss_m pos=0.45 contrast=0.72
+moss_c  = grad_map moss_hi #385c24@0.0 #5b8732@0.52 #84ad45@1.0
+
+# Subtle moss cushion height bump
+moss_b  = blend moss_m moss_hi mode=mul str=0.045
+height  = blend height moss_b mode=add str=1.0
+height  = auto_levels height
+
+albedo  = mix rock_c moss_c by=moss_m
+
+# Roughness: crisp weathered granite vs fuzzy matte moss
+r_rock  = levels curv in=0.1..0.9 out=0.90..0.66
+r_moss  = const 0.95
+rough   = mix r_rock r_moss by=moss_m
+
+out albedo=albedo height=height rough=rough metal=0.0 ao=ao

@@ -25,9 +25,14 @@ use dullahan_artisan::terrain::mesher::{build_terrain_mesh, TerrainMeshOptions};
 use dullahan_artisan::terrain::parser::load_terrain_file;
 use dullahan_artisan::terrain::preview::render_terrain_preview_png;
 use dullahan_artisan::terrain::sim::{build_from_heightmap_png, simulate_terrain};
+use dullahan_artisan::ptex::{
+    compile_ptex, format_grad_stops, load_ptex_file, sample_gradient_line_from_png,
+    NormalConvention as PtexNormalConvention,
+};
 use dullahan_artisan::tex::bake::bake_texture;
 use dullahan_artisan::tex::parser::{load_tex_file, NormalConvention};
 use dullahan_artisan::tex::preview::render_tex_preview_png;
+use dullahan_artisan::tex::ptex_to_baked;
 
 /// Shadow `std::println!` so piped commands like `artisan ... | head -1` exit cleanly
 /// with status 0 instead of panicking on `BrokenPipe` (`EPIPE`).
@@ -65,9 +70,10 @@ fn main() -> ExitCode {
         "svg" | "ui" => cmd_svg(&args[1..]),
         "terrain" | "ter" => cmd_terrain(&args[1..]),
         "tex" | "texture" | "bake" => cmd_tex(&args[1..]),
+        "ptex" | "proc" => cmd_ptex(&args[1..]),
         "validate" | "val" => cmd_validate(&args[1..]),
         "spec" => cmd_spec(&args[1..]),
-        other => Err(format!("unknown subcommand '{other}' (use: pal, mesh, sfx, svg, terrain, tex, validate, spec)")),
+        other => Err(format!("unknown subcommand '{other}' (use: pal, mesh, sfx, svg, terrain, tex, ptex, validate, spec)")),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -1848,6 +1854,209 @@ fn cmd_tex(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_ptex(args: &[String]) -> Result<(), String> {
+    let mut input: Option<PathBuf> = None;
+    let mut out_prefix: Option<String> = None;
+    let mut preview_png: Option<PathBuf> = None;
+    let mut size_override: Option<usize> = None;
+    let mut normal_override: Option<PtexNormalConvention> = None;
+    let mut seed_override: Option<u64> = None;
+    let mut show_grid = false;
+    let mut dump_names: Vec<String> = Vec::new();
+    let mut dump_dir: Option<PathBuf> = None;
+    let mut pick_grad_img: Option<PathBuf> = None;
+    let mut pick_line: (f32, f32, f32, f32) = (0.05, 0.5, 0.95, 0.5);
+    let mut pick_stops: usize = 8;
+    let mut pick_rad: i32 = 2;
+    let mut pick_sort_lum: bool = true;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print_usage();
+                return Ok(());
+            }
+            "--pick-grad" => {
+                i += 1;
+                pick_grad_img = Some(PathBuf::from(
+                    args.get(i).ok_or("--pick-grad requires <image.png>")?,
+                ));
+                if let Some(next) = args.get(i + 1) {
+                    if !next.starts_with('-') && next.contains("..") {
+                        i += 1;
+                        let (a, b) = next
+                            .split_once("..")
+                            .ok_or("bad line (expected u0,v0..u1,v1)")?;
+                        let parse_uv = |s: &str| -> Result<(f32, f32), String> {
+                            let (u, v) = s
+                                .split_once(',')
+                                .ok_or_else(|| format!("bad uv '{s}' (expected u,v)"))?;
+                            Ok((
+                                u.parse::<f32>().map_err(|_| format!("bad u '{u}'"))?,
+                                v.parse::<f32>().map_err(|_| format!("bad v '{v}'"))?,
+                            ))
+                        };
+                        let (u0, v0) = parse_uv(a)?;
+                        let (u1, v1) = parse_uv(b)?;
+                        pick_line = (u0, v0, u1, v1);
+                    }
+                }
+            }
+            "--stops" => {
+                i += 1;
+                pick_stops = args
+                    .get(i)
+                    .ok_or("--stops requires N")?
+                    .parse()
+                    .map_err(|_| "bad --stops")?;
+            }
+            "--rad" => {
+                i += 1;
+                pick_rad = args
+                    .get(i)
+                    .ok_or("--rad requires N")?
+                    .parse()
+                    .map_err(|_| "bad --rad")?;
+            }
+            "--sort" => {
+                i += 1;
+                let v = args.get(i).ok_or("--sort requires lum|none")?;
+                pick_sort_lum = match v.to_ascii_lowercase().as_str() {
+                    "lum" | "luma" | "1" | "true" => true,
+                    "none" | "line" | "0" | "false" => false,
+                    _ => return Err(format!("bad --sort '{v}' (use lum|none)")),
+                };
+            }
+            "-o" | "--out" => {
+                i += 1;
+                out_prefix = Some(args.get(i).ok_or("-o requires output prefix")?.clone());
+            }
+            "--preview" => {
+                i += 1;
+                preview_png = Some(PathBuf::from(args.get(i).ok_or("--preview requires png path")?));
+            }
+            "--size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--size requires N")?;
+                let n: usize = s.parse().map_err(|_| format!("bad --size '{s}'"))?;
+                size_override = Some(n.clamp(16, 4096));
+            }
+            "--dx" | "--directx" => normal_override = Some(PtexNormalConvention::DirectX),
+            "--gl" | "--opengl" => normal_override = Some(PtexNormalConvention::OpenGL),
+            "--grid" => show_grid = true,
+            "--seed" => {
+                i += 1;
+                seed_override = Some(args.get(i).ok_or("--seed requires u64")?.parse().map_err(|_| "bad --seed")?);
+            }
+            "--dump" => {
+                i += 1;
+                let list = args.get(i).ok_or("--dump requires comma-separated buffer names")?;
+                for name in list.split(',') {
+                    let t = name.trim();
+                    if !t.is_empty() {
+                        dump_names.push(t.to_string());
+                    }
+                }
+            }
+            "--dump-dir" => {
+                i += 1;
+                dump_dir = Some(PathBuf::from(args.get(i).ok_or("--dump-dir requires dir path")?));
+            }
+            a if !a.starts_with('-') && input.is_none() => input = Some(PathBuf::from(a)),
+            other => return Err(format!("unknown ptex arg '{other}'")),
+        }
+        i += 1;
+    }
+
+    if let Some(ref img_path) = pick_grad_img {
+        let stops = sample_gradient_line_from_png(
+            img_path,
+            pick_line.0,
+            pick_line.1,
+            pick_line.2,
+            pick_line.3,
+            pick_stops,
+            pick_rad,
+            pick_sort_lum,
+        )?;
+        println!(
+            "OK pick-grad {} stops={} sort={}\ngrad_map <src> {}",
+            img_path.display(),
+            stops.len(),
+            if pick_sort_lum { "lum" } else { "line" },
+            format_grad_stops(&stops)
+        );
+        return Ok(());
+    }
+
+    let in_path = input.ok_or("ptex requires <file.ptex>")?;
+    let mut spec = load_ptex_file(&in_path)?;
+    if let Some(sz) = size_override {
+        spec.size = sz;
+    }
+    if let Some(nc) = normal_override {
+        spec.normal_conv = nc;
+    }
+    if let Some(sd) = seed_override {
+        spec.seed = sd;
+    }
+
+    let out = compile_ptex(&spec, &dump_names)?;
+
+    let mut maps_info = String::new();
+    if let Some(ref prefix) = out_prefix {
+        let bc_p = PathBuf::from(format!("{prefix}_basecolor.png"));
+        let nm_p = PathBuf::from(format!("{prefix}_normal.png"));
+        let ht_p = PathBuf::from(format!("{prefix}_height.png"));
+        let orm_p = PathBuf::from(format!("{prefix}_orm.png"));
+        ensure_parent(&bc_p)?;
+        let bc_b = out.encode_basecolor_png();
+        let nm_b = out.encode_normal_png();
+        let ht_b = out.encode_height16_png();
+        let orm_b = out.encode_orm_png();
+        std::fs::write(&bc_p, &bc_b).map_err(|e| format!("write basecolor: {e}"))?;
+        std::fs::write(&nm_p, &nm_b).map_err(|e| format!("write normal: {e}"))?;
+        std::fs::write(&ht_p, &ht_b).map_err(|e| format!("write height: {e}"))?;
+        std::fs::write(&orm_p, &orm_b).map_err(|e| format!("write orm: {e}"))?;
+        let kb = (bc_b.len() + nm_b.len() + ht_b.len() + orm_b.len()) as f64 / 1024.0;
+        maps_info = format!(" maps={kb:.1}KB->{prefix}_{{basecolor,normal,height,orm}}.png");
+    }
+
+    if !out.dumps.is_empty() {
+        let dir = dump_dir.unwrap_or_else(|| PathBuf::from("."));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("create dump dir '{}': {e}", dir.display()))?;
+        for (name, bytes) in &out.dumps {
+            let p = dir.join(format!("{}_{}.png", out.name, name));
+            std::fs::write(&p, bytes).map_err(|e| format!("write dump '{}': {e}", p.display()))?;
+        }
+    }
+
+    if let Some(ref pp) = preview_png {
+        ensure_parent(pp)?;
+        let baked = ptex_to_baked(&out);
+        let png = render_tex_preview_png(&baked, show_grid);
+        std::fs::write(pp, png).map_err(|e| format!("write ptex preview: {e}"))?;
+    }
+
+    println!(
+        "OK ptex {} {}x{} wrap={} ops={} seam_a={:.4} seam_n={:.4} seam_h={:.4} ao=[{:.2}..{:.2}]{} valid=PASS",
+        out.name,
+        out.width,
+        out.height,
+        out.wrap.label(),
+        out.op_count,
+        out.seam_albedo,
+        out.seam_normal,
+        out.seam_height,
+        out.ao_min,
+        out.ao_max,
+        maps_info
+    );
+    Ok(())
+}
+
 fn cmd_validate(args: &[String]) -> Result<(), String> {
     let mut path: Option<PathBuf> = None;
     let mut expect_loop = false;
@@ -2167,8 +2376,11 @@ USAGE:
                   [--mesh <out.glb|.gltf>] [--render <3d.png>] [--preview <diag.png>] [--grid N] [--tris N]
   artisan tex <file.tex> [-p <pal>] [-o <prefix>] [--preview <qa.png>]
               [--size N|WxH] [--gl|--dx] [--grid] [--seed S]
+  artisan ptex <file.ptex> [-o <prefix>] [--preview <qa.png>] [--size N]
+               [--gl|--dx] [--grid] [--seed S] [--dump b1,b2] [--dump-dir <dir>]
+  artisan ptex --pick-grad <img.png> [u0,v0..u1,v1] [--stops 8] [--rad 2] [--sort lum|none]
   artisan validate <file.glb|.gltf|.wav|.svg> [--loop]
-  artisan spec [pal|mesh|sfx|svg|terrain|tex]"#
+  artisan spec [pal|mesh|sfx|svg|terrain|tex|ptex]"#
     );
 }
 
@@ -2345,6 +2557,43 @@ Details:   (100% tile-wrapped & geometry-aware via baked height, HBAO, curvature
            svg    <rel.svg> [blend=over|mul|add|screen|height] [opacity=1] [mask=all|cavity|edge|up|high|low] [rough=] [metal=] [height=0] [blur=1.2] [ao=.55]
 Outputs:   -o <prefix> -> _basecolor.png, _normal.png (GL +Y or DX -Y), _height.png (16-bit), _orm.png (R=HBAO, G=Rough, B=Metal)
            --preview -> 2x2 QA sheet (tiled PBR w/ optional --grid seams, 3D PBR sphere/pillar, normal map, height|AO split)"#
+        );
+    }
+    if topic == "all" || topic == "ptex" {
+        println!(
+            r#"=== PTEX (.ptex) — Standalone periodic procedural PBR texture graph (Substance-style buffer DAG) ===
+Header:    ptex <name> [size=512] [tile=2,2] [depth=.14] [wrap=xy|x|y|none] [normal=gl|dx] [seed=42]  |  $var = expr
+Syntax:    <dst> = <op> [args...] [key=val ...]   (rebinding allowed; literals 0.5 / #RRGGBB accepted in blend/mix/out)
+Generators:
+  const <val|#hex>
+  load      <rel.png> [mode=gray|color|r|g|b|a]   (imports 8/16-bit heightmaps, .tex bakes, or masks!)
+  fbm       [scale=4[,4]] [oct=4] [lac=2] [gain=.5] [ridge=0|1] [seed=]
+  voronoi   [scale=6[,6]] [jitter=.9] [mode=f1|f2|f2_minus_f1|edge|id] [seed=]
+  shape     <disc|box|paraboloid|cone|pyramid|blade> [w=.8] [h=.8] [bev=.15] [rot=0] [curve=0]
+  gradient  [dir=x|y|radial|deg] [freq=1] [wave=0|1]
+  tile_grid [rows=6] [cols=4] [stagger=.5] [gap=.015] [bev=.025] [rand_h=.15] [tilt=.06] [out_id=<buf>] [seed=]
+  splatter  <stamp> [mask=<buf>] [count=120] [scale=.08..0.16] [aspect=1] [rot=0..360] [h=.5..1] [mode=max|add|over] [out_id=<buf>] [seed=]
+Filters & Warps (all 100% periodic seamless):
+  blur       <src> [rad=2] [aniso=0|1] [angle=0]
+  warp       <src> by=<gray> [str=.05]
+  dir_warp   <src> by=<gray> [str=.08] [angle=0]
+  slope_blur <src> by=<gray> [str=.02] [samples=8] [mode=min|max|avg]
+  flood_fill <mask> [thresh=.5] [mode=id|grad_x|grad_y|rand_grad|size] [seed=]
+  distance   <mask> [thresh=.5] [max=.15] [inside=0|1]
+  quantize   <src> [steps=6] [smooth=.15]
+  transform  <src> [tile=1,1] [off=0,0] [rot=0]
+Tone, Blends & Color:
+  levels <src> [in=0..1] [out=0..1] [gamma=1] | auto_levels <src> | hist_scan <src> [pos=.5] [contrast=.5]
+  invert <src> | pow <src> <exp> | clamp <src> [range=0..1]
+  blend  <a> <b> [mode=copy|add|sub|mul|screen|max|min|overlay|soft_light] [str=1] [mask=<gray>]
+  height_blend <bot> <top> [offset=0] [contrast=.65] [out_mask=<buf>]
+  mix    <a> <b> by=<gray>
+  grad_map <gray> #c0[@p0] #c1[@p1] ... [pos=p0,p1,...]  |  hsl <col> [h=0] [s=1] [l=1]
+  grad_map <gray> from=<rel.png> [line=u0,v0..u1,v1] [stops=8] [rad=2] [sort=lum|none]  (extracts photo gradient!)
+PBR & Output:
+  curvature <h> [rad=2.5] [str=1]  |  hbao <h> [rad=.08] [str=1.2] [dirs=8]
+  out albedo=<buf|#hex> [height=<buf>] [rough=<buf|val>] [metal=<buf|val>] [ao=<buf|val>]
+CLI:       -o <prefix> -> _basecolor.png, _normal.png, _height.png, _orm.png | --preview <qa.png> [--grid] | --dump b1,b2 [--dump-dir dir]"#
         );
     }
     Ok(())

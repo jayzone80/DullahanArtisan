@@ -19,10 +19,10 @@ echo "Compiling Natsuyama Handcar Railway assets using: $ARTISAN"
 "$ARTISAN" terrain "$SRC/terrain/natsuyama_valley.ter" -o "$OUT/natsuyama_valley"
 rm -f "$OUT/natsuyama_valley_normal.png" "$OUT/natsuyama_valley_splat.png"
 
-# 2. Seamless 512px PBR Landscape Textures (Grass, Crushed Rail Ballast, Cliff Rock) for stochastic terrain shader
-"$ARTISAN" tex "$SRC/textures/stylized_grass.tex" -o "$OUT/tex_grass"
-"$ARTISAN" tex "$SRC/textures/rail_ballast.tex"   -o "$OUT/tex_ballast"
-"$ARTISAN" tex "$SRC/textures/cliff_rock.tex"     -o "$OUT/tex_rock"
+# 2. Seamless 512px Procedural PBR Landscape Textures (Grass, Crushed Rail Ballast, Cliff Rock) via `artisan ptex`
+"$ARTISAN" ptex "$SRC/textures/stylized_grass.ptex" --size 512 -o "$OUT/tex_grass"
+"$ARTISAN" ptex "$SRC/textures/rail_ballast.ptex"   --size 512 -o "$OUT/tex_ballast"
+"$ARTISAN" ptex "$SRC/textures/cliff_rock.ptex"     --size 512 -o "$OUT/tex_rock"
 rm -f "$OUT"/tex_*_height.png "$OUT"/tex_*_orm.png
 
 # 3. Hero Railway, Architecture, Bridge Abutments, Smooth Tree Trunks & Landmarks (.mdl -> .glb)

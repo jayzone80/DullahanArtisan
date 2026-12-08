@@ -1,0 +1,83 @@
+# Crushed Rail Ballast — Multi-scale angular gravel height-blended into gritty earth bed
+# Replaces sparse low-poly ico stones with dense faceted Voronoi + Slope-Blur crushed stone
+ptex rail_ballast size=1024 tile=2,2 depth=0.14 wrap=xy normal=gl seed=42
+
+# 1. Shared fracture/chipping noise for crisp faceted crushed-rock edges
+chip_hi = fbm scale=16 oct=4 gain=0.55 seed=11
+chip_md = fbm scale=9  oct=3 gain=0.5  seed=12
+micro_g = fbm scale=44 oct=3 gain=0.5  seed=13
+
+# 2. Large crushed ballast stones (angular Voronoi bisector cells + slope-blur chipping)
+v_lg    = voronoi scale=7 jitter=0.92 mode=edge seed=21
+v_lg_id = voronoi scale=7 jitter=0.92 mode=id   seed=21
+lg_raw  = levels v_lg in=0.03..0.34 gamma=0.68
+lg_mask = hist_scan lg_raw pos=0.72 contrast=0.88
+lg_tilt = flood_fill lg_mask thresh=0.5 mode=rand_grad seed=22
+lg_h    = blend lg_raw lg_tilt mode=mul str=0.35
+lg_h    = slope_blur lg_h by=chip_hi str=0.022 samples=8 mode=min
+lg_h    = warp lg_h by=chip_md str=0.012
+lg_h    = levels lg_h in=0.02..0.85 out=0.0..1.0 gamma=0.85
+
+# 3. Medium interlocking ballast chips filling primary gaps
+v_md    = voronoi scale=13 jitter=0.94 mode=edge seed=31
+v_md_id = voronoi scale=13 jitter=0.94 mode=id   seed=31
+md_raw  = levels v_md in=0.03..0.32 gamma=0.72
+md_mask = hist_scan md_raw pos=0.68 contrast=0.86
+md_tilt = flood_fill md_mask thresh=0.5 mode=rand_grad seed=32
+md_h    = blend md_raw md_tilt mode=mul str=0.32
+md_h    = slope_blur md_h by=chip_hi str=0.014 samples=6 mode=min
+md_h    = levels md_h in=0.02..0.85 out=0.0..0.82 gamma=0.88
+
+# 4. Fine pebble grit & dark dusty earth bed
+v_sm    = voronoi scale=26 jitter=0.95 mode=edge seed=41
+sm_h    = levels v_sm in=0.04..0.32 out=0.0..0.52 gamma=0.8
+sm_h    = slope_blur sm_h by=micro_g str=0.006 samples=4 mode=min
+
+dirt_n  = fbm scale=20 oct=5 gain=0.55 seed=51
+dirt_h  = levels dirt_n in=0.15..0.85 out=0.12..0.32
+
+# 5. Height-blend layers bottom-to-top: dirt -> fine grit -> medium chips -> large ballast
+bed1    = height_blend dirt_h sm_h offset=-0.04 contrast=0.78 out_mask=m_sm
+bed2    = height_blend bed1   md_h offset=-0.10 contrast=0.82 out_mask=m_md
+height  = height_blend bed2   lg_h offset=-0.12 contrast=0.85 out_mask=m_lg
+
+# Add subtle mineral rock micro-grain on top of stones
+height  = blend height micro_g mode=add str=0.045
+height  = auto_levels height
+
+# 6. Derive curvature & HBAO
+curv    = curvature height rad=2.2 str=1.15
+ao      = hbao height rad=0.075 str=1.35 dirs=10
+
+# 7. Stylized mineral-varied stone colors (cool slate, granite grey, warm buff limestone)
+lg_col  = grad_map v_lg_id #5d6368@0.0 #7d8384@0.32 #9da29e@0.58 #b8aa8d@0.82 #8c8273@1.0
+md_col  = grad_map v_md_id #50565a@0.0 #73797a@0.35 #929692@0.65 #ad9f84@0.88 #7b7265@1.0
+sm_col  = grad_map micro_g #4c4842 #6e6a62 #8c867b
+dirt_c  = grad_map dirt_n  #261e16 #3d3124 #524333
+
+# Composite albedo following exact height-blend winner masks
+col     = mix dirt_c sm_col by=m_sm
+col     = mix col    md_col by=m_md
+col     = mix col    lg_col by=m_lg
+
+# Edge-highlight fractured stone ridges & deepen dusty crevices with AO
+curv_c  = grad_map curv #35302a@0.0 #808080@0.5 #e8e2d5@1.0
+col     = blend col curv_c mode=overlay str=0.42
+ao_c    = grad_map ao #221c15@0.0 #ffffff@1.0
+col     = blend col ao_c mode=mul str=0.45
+
+# Subtle sun-bleached lichen/dust specks in deep sheltered pockets
+moss_n  = fbm scale=6 oct=4 seed=61
+cav_m   = invert ao
+moss_m  = blend cav_m moss_n mode=mul str=1.0
+moss_m  = hist_scan moss_m pos=0.22 contrast=0.82
+moss_c  = grad_map moss_n #3d5228 #5a7235
+albedo  = mix col moss_c by=moss_m
+
+# Roughness: slightly crisper mineral facets on stone tops, ultra-matte dusty earth
+stone_m = blend m_lg m_md mode=max str=1.0
+r_stone = levels curv in=0.1..0.9 out=0.92..0.72
+r_dirt  = levels dirt_n out=0.92..0.99
+rough   = mix r_dirt r_stone by=stone_m
+
+out albedo=albedo height=height rough=rough metal=0.0 ao=ao

@@ -4,19 +4,21 @@ description: >-
   Workflow, compact DSL reference, and craft principles for Dullahan Artisan
   (`artisan`), a headless cross-platform CLI compiler for shared PBR
   color-palette atlases (.pal), low-poly 3D game models (.mdl -> .glb/.gltf
-  + PBR turnaround renders), eroded terrains & 16-bit heightmaps/weightmaps
-  (.ter -> height16/splat/normal PNGs + QEM-decimated .glb), procedural game
-  SFX, seamless loops, and music (.sfx/.kit -> .wav + spectrogram diagnostics),
-  and Game-UI SVGs (.svg -> validated transparent RGBA .png + QA previews).
-  Use whenever authoring, editing, or validating 3D models, terrains, PBR
-  palettes, procedural audio, or 2D game UI SVG assets.
+  + PBR turnaround renders), seamless baked & procedural PBR textures
+  (.tex/.ptex -> BaseColor/Normal/Height16/ORM + QA sheets), eroded terrains &
+  16-bit heightmaps/weightmaps (.ter -> height16/splat/normal PNGs +
+  QEM-decimated .glb), procedural game SFX, seamless loops, and music
+  (.sfx/.kit -> .wav + spectrogram diagnostics), and Game-UI SVGs (.svg ->
+  validated transparent RGBA .png + QA previews). Use whenever authoring,
+  editing, or validating 3D models, PBR textures, terrains, PBR palettes,
+  procedural audio, or 2D game UI SVG assets.
 ---
 
 # Dullahan Artisan (`artisan`) — Headless 3D PBR, Eroded Terrain, Procedural Audio & Game-UI SVG Tooling
 
 `artisan` is a single static, zero-dependency native executable (Linux, macOS, Windows) that compiles compact line-oriented plaintext source files into game-ready `.glb`/`.gltf` models, eroded 16-bit terrain heightmaps/weightmaps & decimated terrain meshes, shared 3-map PBR texture atlases, 16-bit PCM `.wav` audio, and anti-aliased RGBA `.png` UI sprites from `.svg`, with built-in visual and acoustic verification.
 
-Run `artisan spec [pal|mesh|sfx|svg|terrain|tex]` at any time to print the authoritative grammar directly from the executable.
+Run `artisan spec [pal|mesh|sfx|svg|terrain|tex|ptex]` at any time to print the authoritative grammar directly from the executable.
 
 ---
 
@@ -30,8 +32,11 @@ Run `artisan spec [pal|mesh|sfx|svg|terrain|tex]` at any time to print the autho
 | Heightmap + weightmap PNG → `.glb` | `artisan terrain --from-heightmap <h.png> [--weightmap <w.png>] [-p <pal>] [--world W,H,D] [--grid N] [--tris N] --mesh <out.glb>` |
 | Build audio + validate + plot | `artisan sfx <file.sfx> [-k <kit>] [-o <out.wav>] [--var N] [--plot <diag.png>] [--size WxH] [--seed S]` |
 | Validate & render UI SVG → PNG | `artisan svg <file.svg> [-o <out.png>] [--preview <qa.png>] [--size WxH] [--scale S] [--bg #hex\|checker] [--9slice T,R,B,L] [--grid] [--hud 0\|1] [--bleed 0\|1]` |
+| Build 3D-relief PBR texture / trim sheet | `artisan tex <file.tex> [-p <pal>] [-o <prefix>] [--preview <qa.png>] [--size N\|WxH] [--gl\|--dx] [--grid] [--seed S]` |
+| Build procedural PBR texture graph | `artisan ptex <file.ptex> [-o <prefix>] [--preview <qa.png>] [--size N] [--gl\|--dx] [--grid] [--seed S] [--dump b1,b2] [--dump-dir <dir>]` |
+| Extract photo gradient stops | `artisan ptex --pick-grad <img.png> [u0,v0..u1,v1] [--stops 8] [--rad 2] [--sort lum\|none]` |
 | Standalone validation | `artisan validate <file.glb\|.gltf\|.wav\|.svg> [--loop]` |
-| Print full grammar | `artisan spec [pal\|mesh\|sfx\|svg\|terrain\|tex]` |
+| Print full grammar | `artisan spec [pal\|mesh\|sfx\|svg\|terrain\|tex\|ptex]` |
 
 Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov 3..120`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--crop u0,v0,u1,v1`, `--fit-pts "[label[!]:]x,y,z=u,v; ..."`, `--probe-pts "[label:]x,y,z; ..."`, `--pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
 
@@ -39,7 +44,7 @@ Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.9
 
 ## Closed-Loop Authoring Workflow
 
-Adapt visual style, acoustic character, and geometric/sonic detail freely to the user's request—do not impose any default genre or fixed complexity tier. For concise, genre-neutral craft guidelines (value ramps, primitive choice, rigging/bone naming conventions, acoustic layering, and mixing hygiene), consult [references/modeling-principles.md](./references/modeling-principles.md), [references/rigging-conventions.md](./references/rigging-conventions.md), and [references/sound-principles.md](./references/sound-principles.md).
+Adapt visual style, acoustic character, and geometric/sonic detail freely to the user's request—do not impose any default genre or fixed complexity tier. For concise, genre-neutral craft guidelines (value ramps, primitive choice, rigging/bone naming conventions, procedural texture design, acoustic layering, and mixing hygiene), consult [references/modeling-principles.md](./references/modeling-principles.md), [references/rigging-conventions.md](./references/rigging-conventions.md), [references/texture-principles.md](./references/texture-principles.md), and [references/sound-principles.md](./references/sound-principles.md).
 
 ### 1. Shared PBR Palette (`.pal`)
 - Line 1 sets grid layout and tile resolution: `grid <C>x<R>@<tilePx> [bg=#RRGGBB] [emit_strength=1]` (e.g. `grid 8x8@16`).
@@ -101,3 +106,8 @@ Adapt visual style, acoustic character, and geometric/sonic detail freely to the
 - **3D-to-2D Relief Baking**: Define `tex <name> size=1024 tile=2,2 depth=.20 wrap=xy|x|y|none normal=gl|dx` and `pal <rel.pal>`. Author 3D sculpted relief directly inside `mesh ... end` (or `mesh <rel.mdl>`, with `+Z` protruding toward camera) and/or procedural beveled masonry via `stones rows=.. cols=.. mats=.. mortar=.. gap=.. bev=.. h=.. tilt=.. [y=y0..y1]`. Geometry crossing wrapped boundaries automatically wraps toroidally (`wrap=xy` for walls/floors, `wrap=x` for horizontal architectural trim sheets) for mathematically guaranteed seamless tiling.
 - **Geometry-Aware Detail & SVG Overlays**: Stack periodic post-bake passes driven by baked 3D height, Horizon-Based AO, curvature, and normals: `grain` (stone micro-detail), `edge` (convex bevel wear & chipping), `cavity` (mortar/crevice darkening), `moss`/`snow` (cavity + upward-ledge affinity), and seamless tiled `svg <rel.svg> [blend=] [mask=all|cavity|edge|up|high|low] [height=] [blur=] [ao=]` — negative `height=` carves vector cracks, runes, or bas-relief carvings directly into the 16-bit heightmap, normal map, and baked AO!
 - **Engine Maps & Visual Tiling QA**: `-o <prefix>` exports `_basecolor.png`, `_normal.png` (OpenGL `+Y` default, `--dx` for Unreal `-Y`), 16-bit `_height.png`, and `_orm.png` (`R=HBAO, G=Roughness, B=Metallic`). Always inspect `--preview qa.png --grid` (2×2 tiled PBR w/ seam crosshairs, 3D PBR sphere or trim pillar, normal map, height|AO split) and confirm `seam_a/n/h < 0.01`.
+
+### 7. Procedural PBR Texture Graphs (`.ptex` → Albedo + Normal + Height16 + ORM)
+- **Substance-Style Periodic Buffer DAG**: Define `ptex <name> size=1024 tile=2,2 depth=.14 wrap=xy|x|y|none normal=gl|dx seed=42` and compose named grayscale/color buffers (`dst = op ...`, rebinding allowed, `$var = expr` supported, self-contained `#hex` colors with no `.pal` dependency). Core ops: `fbm` (`ridge=1`), `voronoi` (`f1|f2|f2_minus_f1|edge|id`), `shape` (`disc|box|paraboloid|cone|pyramid|blade`), `gradient`, `tile_grid` (`out_id=`), `splatter` (`out_id=`), `blur`, `warp`, `dir_warp`, `slope_blur` (`min|max|avg`), periodic `flood_fill` (`id|grad_x|grad_y|rand_grad|size`), exact `distance`, `quantize`, `transform`, `levels`, `auto_levels`, `hist_scan`, `invert`, `pow`, `clamp`, `blend`, `height_blend` (`out_mask=`), `mix`, `grad_map`, `hsl`, `curvature`, and `hbao`. Finish with `out albedo=... [height=...] [rough=...] [metal=...] [ao=...]`.
+- **Hybrid Heightmap Import & Photo Gradient Picking**: Import external 8/16-bit PNG heightmaps or `.tex` bakes via `h = load trim_height.png [mode=gray|color|r|g|b|a]` for procedural edge wear, chipping, and coloring. Extract color ramps directly along a UV line in any reference PNG via `grad_map src from=photo.png line=u0,v0..u1,v1 stops=8 sort=lum` or bake standalone `#hex@pos` stops with `artisan ptex --pick-grad photo.png u0,v0..u1,v1 --stops 6 --sort lum`.
+- **Model Binding & Visual QA**: `.ptex` files bind directly inside `.mdl` via `tex <name> <path.ptex>`. Iterate fast at `--size 512`, inspect intermediate buffers with `--dump b1,b2 --dump-dir <dir>`, and always verify `--preview qa.png` (2×2 tiled PBR + 3D sphere + normal/height/AO) for tiling balance and `seam_a/h < 0.01`. See [references/texture-principles.md](./references/texture-principles.md) for height-first layering and material recipes.

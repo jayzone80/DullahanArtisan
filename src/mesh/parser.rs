@@ -5280,13 +5280,22 @@ fn load_tex_material_for_mdl(
         return load_svg_tex_material(name, path, res_override);
     }
 
-    if ext_low == "tex" {
-        let mut spec = load_tex_file(path)?;
-        if let Some(r) = res_override {
-            spec.width = r;
-            spec.height = r;
-        }
-        let baked = bake_texture(&spec, None)?;
+    if ext_low == "tex" || ext_low == "ptex" {
+        let baked = if ext_low == "ptex" {
+            let mut spec = crate::ptex::load_ptex_file(path)?;
+            if let Some(r) = res_override {
+                spec.size = (r as usize).clamp(16, 4096);
+            }
+            let out = crate::ptex::compile_ptex(&spec, &[])?;
+            crate::tex::ptex_to_baked(&out)
+        } else {
+            let mut spec = load_tex_file(path)?;
+            if let Some(r) = res_override {
+                spec.width = r;
+                spec.height = r;
+            }
+            bake_texture(&spec, None)?
+        };
         let bc_png = baked.encode_basecolor_png();
         let nm_png = baked.encode_normal_png();
         let orm_png = baked.encode_orm_png();

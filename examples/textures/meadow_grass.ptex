@@ -1,0 +1,67 @@
+# Sunlit Meadow Grass — Layered curved splattered grass blades, thatch & rich organic soil
+# Replaces blurry Perlin + SVG dash grass with multi-scale directional painterly turf
+ptex meadow_grass size=1024 tile=2,2 depth=0.065 wrap=xy normal=gl seed=42
+
+# 1. Macro meadow variation & gentle wind flow guide
+macro_n = fbm scale=2 oct=3 gain=0.55 seed=1
+wind_n  = fbm scale=3 oct=3 gain=0.5  seed=2
+soil_n  = fbm scale=14 oct=5 gain=0.55 seed=3
+micro_n = fbm scale=32 oct=3 gain=0.5  seed=4
+
+# 2. Curved tapered grass blade stamps (arching right & arching left)
+blade_r = shape blade w=0.24 h=0.92 curve=0.38
+blade_l = shape blade w=0.22 h=0.88 curve=-0.34
+blade_s = shape blade w=0.30 h=0.78 curve=0.16
+
+# 3. Soil & dry thatch underlayer (gives warm depth between grass blades)
+thatch  = splatter blade_s count=650 scale=0.08..0.15 aspect=1.25 rot=0..360 h=0.22..0.44 mode=max seed=10
+soil_h  = levels soil_n in=0.1..0.9 out=0.05..0.24
+base_h  = height_blend soil_h thatch offset=-0.04 contrast=0.65 out_mask=m_thatch
+
+# 4. Three overlapping grass blade canopies (deep turf -> lush mid -> bright tips)
+grass_1 = splatter blade_r count=800 scale=0.11..0.19 aspect=1.25 rot=-38..32 h=0.40..0.70 mode=max out_id=id_1 seed=20
+grass_2 = splatter blade_l count=950 scale=0.08..0.15 aspect=1.30 rot=-32..42 h=0.55..0.86 mode=max out_id=id_2 seed=30
+grass_3 = splatter blade_r count=750 scale=0.05..0.10 aspect=1.35 rot=-45..45 h=0.68..1.00 mode=max out_id=id_3 seed=40
+
+# Gentle wind-flow warp unites blades organically
+g12     = height_blend grass_1 grass_2 offset=-0.06 contrast=0.75 out_mask=m_g2
+canopy  = height_blend g12     grass_3 offset=-0.08 contrast=0.80 out_mask=m_g3
+canopy  = warp canopy by=wind_n str=0.018
+
+# Combine turf canopy over soil/thatch bed
+height  = height_blend base_h canopy offset=-0.08 contrast=0.78 out_mask=m_grass
+height  = auto_levels height
+
+# 5. Derive curvature & gentle HBAO for sunlit meadow depth
+curv    = curvature height rad=2.0 str=0.85
+ao      = hbao height rad=0.045 str=0.85 dirs=8
+ao      = levels ao in=0.0..1.0 out=0.38..1.0
+
+# 6. Combine per-blade IDs so adjacent blades vary subtly in hue/value
+bid     = mix id_1 id_2 by=m_g2
+bid     = mix bid  id_3 by=m_g3
+bid     = warp bid by=wind_n str=0.018
+
+# Palette: warm loamy soil, golden-olive thatch, lush sunlit Ghibli meadow greens
+soil_c  = grad_map soil_n #3d311f #58482d #705d3a
+thatch_c = grad_map micro_n #767432 #969240 #b0a94c
+base_c  = mix soil_c thatch_c by=m_thatch
+
+# Height + per-blade variation drives sunlit green gradient
+g_tone  = blend height bid mode=overlay str=0.28
+g_tone  = blend g_tone macro_n mode=soft_light str=0.50
+grass_c = grad_map g_tone #3b6b22@0.0 #578f2c@0.28 #76b038@0.58 #9bc949@0.82 #c1df64@1.0
+
+# Highlight sun-kissed blade ridges & keep roots rich without crushing to black
+col     = mix base_c grass_c by=m_grass
+curv_c  = grad_map curv #4d612a@0.0 #808080@0.5 #e5f596@1.0
+col     = blend col curv_c mode=overlay str=0.25
+ao_c    = grad_map ao #344d1e@0.0 #ffffff@1.0
+albedo  = blend col ao_c mode=mul str=0.38
+
+# Roughness: slightly waxy blades (0.68..0.82), matte earth (0.94)
+r_grass = levels height in=0.2..1.0 out=0.84..0.64
+r_soil  = const 0.94
+rough   = mix r_soil r_grass by=m_grass
+
+out albedo=albedo height=height rough=rough metal=0.0 ao=ao

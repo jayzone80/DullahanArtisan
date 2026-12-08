@@ -2,7 +2,7 @@
 
 > **A headless, single-binary (~2.3 MB) game-asset compiler written in zero-dependency Rust — built for LLMs to author 3D PBR models, rigs & animations, seamless baked textures, eroded terrains, procedural SFX/music, and 2D Game-UI SVGs directly from plaintext DSLs, with built-in visual & acoustic QA and no MCP servers required.**
 
-Dullahan Artisan replaces fragile GUI and MCP round-trips with compact, line-oriented plaintext DSLs (`.pal`, `.mdl`, `.tex`, `.ter`, `.sfx`, `.kit`, `.svg`) that compile straight into validated, engine-ready **`.glb`/`.gltf`**, **PBR texture sets**, **16-bit heightmaps & biome weightmaps**, **16-bit PCM `.wav`**, and **alpha-bled `.png`** UI sprites — complete with software PBR rendering, rig/animation/socket overlays, terrain & texture diagnostics, audio spectrograms, and SVG visual QA previews.
+Dullahan Artisan replaces fragile GUI and MCP round-trips with compact, line-oriented plaintext DSLs (`.pal`, `.mdl`, `.tex`, `.ptex`, `.ter`, `.sfx`, `.kit`, `.svg`) that compile straight into validated, engine-ready **`.glb`/`.gltf`**, **PBR texture sets**, **16-bit heightmaps & biome weightmaps**, **16-bit PCM `.wav`**, and **alpha-bled `.png`** UI sprites — complete with software PBR rendering, rig/animation/socket overlays, terrain & texture diagnostics, audio spectrograms, and SVG visual QA previews.
 
 ---
 
@@ -14,7 +14,7 @@ Pump a fixed-gear railway handcar along a **winding Japanese countryside loop** 
 
 **100% of the 3D models, PBR textures, heightmap, botanical SVG foliage/wildflowers, UI decals, warm felt piano soundtrack, spatial 3D cicadas, and foley SFX (~18 MB total) are compiled directly by `artisan`** from plaintext DSLs via [`docs/demo/build_assets.sh`](docs/demo/build_assets.sh):
 - **3D & Rigging (`.mdl` → `.glb`):** Articulated handcar (`pump_lever`, `pump_crank`, `pump_rod`, 4 spoked wheels, swinging `brass_bell`, camera `socket`s), curved CSG mossy viaduct arches & end abutments, world-space Box-UV red brick walls, Natsuyama Station with SVG `decal` signage, waving 16-bone IK + morph-target Clockwork Automaton, and a node-rigged SDF red fox that turns its head as you pass.
-- **Textures, Terrain & Foliage (`.tex` + `.ter` + `.svg`):** Seamless 512 px grass, crushed rail ballast, and triplanar granite cliff PBR maps; 16-bit eroded mountain heightmap; SVG alpha-cutout leaf branches with spherical-normal foliage shading; and a landscape-driven GPU toroidal meadow (~69k wind-swept curved grass blades + 4-species SVG wildflower drifts).
+- **Textures, Terrain & Foliage (`.ptex` + `.tex` + `.ter` + `.svg`):** Seamless 512 px procedural grass, crushed rail ballast, and stratified granite cliff PBR maps (`.ptex`); 16-bit eroded mountain heightmap; SVG alpha-cutout leaf branches with spherical-normal foliage shading; and a landscape-driven GPU toroidal meadow (~69k wind-swept curved grass blades + 4-species SVG wildflower drifts).
 - **Procedural Audio (`.sfx` + `.kit` → `.wav`):** Solo felt concert piano ballad, 5 HRTF 3D spatialized summer cicada groves, river & breeze ambience, rhythmic crossing chime, formant-synthesized robot greeting, fox yip, rail clacks, and pump creaks.
 
 | Natsuyama Station, Red Brick Wall & Waving Automaton | Curved Mossy Stone Viaduct, River Gorge & Distant Peaks |
@@ -95,6 +95,14 @@ Bind `.tex` recipes or baked PNG sets directly inside `.mdl` (`tex`, `band`, `qu
 | ![Stylized Courtyard Diorama](docs/showcase/stylized_courtyard.png) | ![Dungeon Wall Bay and Gothic Pillar](docs/showcase/dungeon_bay_trim.png) |
 | [`stylized_courtyard.mdl`](examples/models/stylized_courtyard.mdl) + [`stylized_garden_palette.pal`](examples/stylized_garden_palette.pal) + [`stylized_brick_wall.tex`](examples/textures/stylized_brick_wall.tex) | [`dungeon_bay_trim.mdl`](examples/models/dungeon_bay_trim.mdl) (`tex` + `band` + `quad` + baked `COLOR_0` AO) |
 
+### Procedural PBR Texture Graphs (`.ptex` → Albedo + Normal + Height16 + ORM)
+Author Substance-style seamless procedural materials as a clean plaintext buffer DAG (`fbm`, `voronoi`, `splatter`, `tile_grid`, `slope_blur`, `warp`, `dir_warp`, periodic `flood_fill`, exact `distance`, `height_blend`, `curvature`, `hbao`, `grad_map`), import external 8/16-bit PNG heightmaps (`load`), or extract color ramps straight from reference photos (`grad_map from=` / `--pick-grad`):
+
+| 1K Crushed Rail Ballast (Voronoi + `slope_blur` + `flood_fill` + `height_blend`) | 1K Sunlit Meadow Grass (3-Layer `splatter` Blades + Wind `warp` + HBAO) | 1K Stratified Mossy Granite Cliff (Quantized Strata + `dir_warp` + `slope_blur` + Moss) |
+| :---: | :---: | :---: |
+| ![Crushed Rail Ballast PBR QA](docs/showcase/rail_ballast_qa.png) | ![Sunlit Meadow Grass PBR QA](docs/showcase/meadow_grass_qa.png) | ![Stratified Mossy Granite Cliff PBR QA](docs/showcase/granite_cliff_qa.png) |
+| [`rail_ballast.ptex`](examples/textures/rail_ballast.ptex) | [`meadow_grass.ptex`](examples/textures/meadow_grass.ptex) | [`granite_cliff.ptex`](examples/textures/granite_cliff.ptex) |
+
 ### Eroded Landscapes & Terrain (`.ter` → 16-bit Heightmap + Weightmap + Low-Poly `.glb`)
 Macro layout stamps or external sketch PNGs, multi-octave/warped noise, 65k-droplet hydraulic & thermal erosion, 4-channel biome weightmaps, 16-bit lossless heightmaps, and QEM curvature-preserving low-poly `.glb` chunks:
 
@@ -166,6 +174,10 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 - **Toroidal 3D-to-2D Relief Baking**: Author 3D sculpted reliefs and procedural beveled masonry (`stones`) with mathematically seamless `wrap=xy` or horizontal trim-sheet `wrap=x` tiling.
 - **4-Map Export & Carving**: 2×2 SSAA Albedo, OpenGL/DirectX Tangent-Space Normal (`--gl`/`--dx`), 16-bit Heightmap, and Horizon-Based AO + ORM, layered with `grain`, `edge` wear, `cavity` grime, `moss`/`snow`, and seamless tiled `.svg` overlays that carve directly into height, normal, and AO.
 
+### Procedural PBR Texture Graphs (`.ptex`)
+- **Substance-Style Periodic Buffer DAG**: Compose ~25 multi-threaded, 100% periodic 2D operators — `fbm`/`voronoi` (including exact bisector `edge`), `shape` (`blade`, `disc`, `paraboloid`, `box`, `cone`, `pyramid`), `tile_grid`, `splatter`, `blur`, `warp`/`dir_warp`, `slope_blur`, periodic union-find `flood_fill`, exact O(N) `distance`, `quantize`, `levels`/`hist_scan`, `height_blend`, `grad_map`, `curvature`, and `hbao` — in self-contained plaintext without a node-graph GUI.
+- **Hybrid Heightmap & Photo-Gradient Workflows**: Import 8/16-bit heightmaps or masks (`load trim_height.png`) to weather `.tex` or external bakes, extract color ramps directly along a line in any reference PNG (`grad_map ... from=photo.png line=u0,v0..u1,v1 sort=lum` or CLI `--pick-grad`), inspect any intermediate buffer via `--dump`, and bind `.ptex` files directly inside `.mdl`.
+
 ### Eroded Terrains & Heightmaps (`.ter`)
 - **Procedural Geology**: Macro stamps (`island`, `ridge`, `peak`, `plateau`, `valley`, `crater`) or external sketch PNG `base`, multi-octave/warped noise, 65k-droplet hydraulic & thermal erosion, and 4-channel height/slope/flow biome splatting.
 - **Engine Maps & Meshes**: Lossless 16-bit `_height16.png`, RGBA `_splat.png`, RGB `_normal.png`, and QEM curvature-preserving low-poly `.glb` chunks (with optional skirt, water sheet, collider node, or `--from-heightmap` conversion).
@@ -203,6 +215,21 @@ def portal w=2.2 h=2.4 mat=stone_light
   box $mat 0,$h,0    $w,.26,.38 bev=.025 bend=-110:x:y
 end
 use @entry portal 0,0,0 w=2.6 h=2.8
+```
+
+```text
+# Procedural PBR texture graph (.ptex) — periodic buffer DAG -> Albedo + Normal + Height16 + ORM
+ptex mossy_gravel size=1024 wrap=xy depth=0.14 seed=42
+chip   = fbm scale=16 oct=4
+cells  = voronoi scale=7 jitter=0.9 mode=edge
+stones = levels cells in=0.03..0.34 gamma=0.7
+stones = slope_blur stones by=chip str=0.022 samples=8 mode=min
+dirt   = fbm scale=20 oct=4
+dirt_h = levels dirt out=0.12..0.32
+height = height_blend dirt_h stones offset=-0.12 contrast=0.85 out_mask=m_rock
+rock_c = grad_map cells #5d6368 #b8aa8d
+albedo = mix #3d3124 rock_c by=m_rock
+out albedo=albedo height=height rough=0.82
 ```
 
 ```text
@@ -263,12 +290,18 @@ artisan terrain examples/terrain/highland_cove.ter -o out/highland_cove --previe
 artisan tex examples/textures/mossy_stone_wall.tex -o out/mossy_stone_wall --preview out/wall_qa.png --grid
 artisan tex examples/textures/medieval_stone_trim.tex -o out/medieval_stone_trim --preview out/trim_qa.png --grid --dx
 
+# Compile 1K Substance-style procedural PBR texture graphs (.ptex) + 2x2/3D QA + buffer dumps & photo gradient picker
+artisan ptex examples/textures/rail_ballast.ptex  -o out/rail_ballast  --preview out/rail_ballast_qa.png
+artisan ptex examples/textures/meadow_grass.ptex  -o out/meadow_grass  --preview out/meadow_grass_qa.png
+artisan ptex examples/textures/granite_cliff.ptex -o out/granite_cliff --preview out/granite_cliff_qa.png --dump strata1,outcrop,moss_m --dump-dir out/debug
+artisan ptex --pick-grad photo_granite.png 0.1,0.2..0.9,0.8 --stops 6 --sort lum
+
 # Print the canonical DSL & SVG grammar straight from the binary
 artisan spec
 ```
 
 ## Agent Skill
 
-Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling, rigging & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
+Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling, rigging, procedural texture & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
 
 Install `artisan` on your `PATH` and copy or symlink `skill/dullahan-artisan` into your coding agent's skills directory.
