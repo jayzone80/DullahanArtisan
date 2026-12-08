@@ -33,7 +33,7 @@ Run `artisan spec [pal|mesh|sfx|svg|terrain|tex]` at any time to print the autho
 | Standalone validation | `artisan validate <file.glb\|.gltf\|.wav\|.svg> [--loop]` |
 | Print full grammar | `artisan spec [pal\|mesh\|sfx\|svg\|terrain\|tex]` |
 
-Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--fill 0.1..0.96`, `--fov 3..120`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--crop u0,v0,u1,v1`, `--fit-pts "[label[!]:]x,y,z=u,v; ..."`, `--probe-pts "[label:]x,y,z; ..."`, `--pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
+Useful mesh render flags: `--size WxH`, `--yaw D`, `--pitch D`, `--roll D`, `--fill 0.1..0.96`, `--fov 3..120`, `--ortho`, `--wire`, `--colliders`, `--bones`, `--sockets`, `--lattice`, `--mode shaded|matcap|orientation|normals|silhouette`, `--only @a,@b`, `--hide @a`, `--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid`, `--crop u0,v0,u1,v1`, `--fit-pts "[label[!]:]x,y,z=u,v; ..."`, `--probe-pts "[label:]x,y,z; ..."`, `--pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]`, `--camera <name>`, `--save-camera <name>`, `--hud 0|1`, `--bg #RRGGBB`.
 
 ---
 
@@ -68,7 +68,7 @@ Adapt visual style, acoustic character, and geometric/sonic detail freely to the
   - Use **`--only @id1,@id2`** / **`--hide @id`** to isolate or peel away outer shells when inspecting interiors.
   - **Reference-driven modeling & PnP camera calibration**:
     1. Render `--ref <ref.png> --compare grid` to read normalized `0.0..1.0` landmark `(u,v)` coordinates (add `--crop u0,v0,u1,v1` to zoom small regions with finer global-coordinate ticks).
-    2. Solve & lock the camera with `--fit-pts "nose:x,y,z=u,v; ...; wing!:x,y,z=u,v" --save-camera <name>` (`x,y,z`, `@part`, or `socket`; suffix `!` on a label marks a **verify-only** check pin excluded from the solve). Watch for `PNP WARN` bound/degeneracy messages and pass `--fov N` (`3..120`, e.g. `8`–`15` for telephoto vehicle/architecture refs) if depth/FOV is weakly constrained.
+    2. Solve & lock the camera with `--fit-pts "nose:x,y,z=u,v; ...; wing!:x,y,z=u,v" --save-camera <name>` (`x,y,z`, `@part`, or `socket`; suffix `!` on a label marks a **verify-only** check pin excluded from the solve). Add `--fit-roll` for photos not taken level (handheld, tilted horizon; it solves the camera's roll too, saved with the camera); a `PNP WARN` saying the reference looks rolled suggests it. Watch for `PNP WARN` bound/degeneracy messages and pass `--fov N` (`3..120`, e.g. `8`–`15` for telephoto vehicle/architecture refs) if depth/FOV is weakly constrained.
     3. Iterate proportions against `--camera <name> --compare contour|side-by-side|wire|silhouette` (`contour` draws a 2px magenta outer silhouette + 1px cyan internal creases/occlusions/material seams without wireframe clutter), and use `--camera <name> --probe-pts "p1:x,y,z; ..."` to project arbitrary 3D points into image `(u,v)` / pixels with amber verification pins instead of adding temporary marker geometry.
   - Offset overlapping coplanar surfaces by at least `0.015` units along the surface normal to prevent Z-fighting.
   - Confirm `valid=PASS` in CLI telemetry.

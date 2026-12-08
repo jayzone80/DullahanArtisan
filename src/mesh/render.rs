@@ -85,6 +85,9 @@ pub struct FitLandmarkResidual {
 pub struct PnpSolveResult {
     pub yaw_deg: f32,
     pub pitch_deg: f32,
+    pub roll_deg: f32,
+    /// Whether roll was solved (`fit_roll`) or kept at the initial camera's.
+    pub roll_free: bool,
     pub fov_deg: f32,
     pub fov_locked: bool,
     pub target: Vec3,
@@ -146,6 +149,9 @@ pub struct RenderOptions {
     pub height: u32,
     pub yaw_deg: f32,
     pub pitch_deg: f32,
+    /// Camera roll about the view axis (degrees); positive turns the camera clockwise as seen
+    /// from behind it, so the picture's content turns counter-clockwise. 0 = level.
+    pub roll_deg: f32,
     pub fov_deg: f32,
     pub fill: f32,
     pub ortho: bool,
@@ -181,6 +187,7 @@ impl Default for RenderOptions {
             height: 480,
             yaw_deg: 35.0,
             pitch_deg: 24.0,
+            roll_deg: 0.0,
             fov_deg: 35.0,
             fill: 0.88,
             ortho: false,
@@ -250,7 +257,7 @@ impl Camera {
     }
 }
 
-fn build_camera_basis(yaw_deg: f32, pitch_deg: f32) -> (Vec3, Vec3, Vec3) {
+fn build_camera_basis(yaw_deg: f32, pitch_deg: f32, roll_deg: f32) -> (Vec3, Vec3, Vec3) {
     let yaw = yaw_deg.to_radians();
     let pitch = pitch_deg.clamp(-89.0, 89.0).to_radians();
     // Orbit offset direction FROM target TO camera: yaw=0 -> +Z front
@@ -260,11 +267,19 @@ fn build_camera_basis(yaw_deg: f32, pitch_deg: f32) -> (Vec3, Vec3, Vec3) {
     let forward = -to_cam;
     let right = forward.cross(Vec3::Y).normalized();
     let up = right.cross(forward).normalized();
-    (right, up, forward)
+    if roll_deg == 0.0 {
+        return (right, up, forward);
+    }
+    // Roll about the view axis: positive tips the camera's up towards its right (clockwise
+    // as seen from behind the camera)
+    let (sr, cr) = roll_deg.to_radians().sin_cos();
+    let rolled_right = (right * cr - up * sr).normalized();
+    let rolled_up = (right * sr + up * cr).normalized();
+    (rolled_right, rolled_up, forward)
 }
 
 fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
-    let (right, up, forward) = build_camera_basis(opts.yaw_deg, opts.pitch_deg);
+    let (right, up, forward) = build_camera_basis(opts.yaw_deg, opts.pitch_deg, opts.roll_deg);
     let aspect = (opts.width as f32 / opts.height.max(1) as f32).max(0.1);
     let fill = opts.fill.clamp(0.15, 0.96);
 
@@ -2416,9 +2431,11 @@ pub fn render_ref_overlay_png(
     encode_rgba(out.width as u32, out.height as u32, &out.rgba)
 }
 
-/// Solve an orbit camera (`yaw`, `pitch`, `fov`, `target`, `distance`, `offset`) from 3D->2D
-/// landmark correspondences using variable projection (closed-form optimal screen offset) +
-/// global coarse search + multi-start Nelder-Mead simplex refinement.
+/// Solve an orbit camera (`yaw`, `pitch`, `fov`, `target`, `distance`, `offset`, and with
+/// `fit_roll` also `roll`) from 3D->2D landmark correspondences using variable projection
+/// (closed-form optimal screen offset) + global coarse search + multi-start Nelder-Mead simplex
+/// refinement. Without `fit_roll` the roll stays at `initial.roll_deg`, and a warning suggests
+/// freeing it when that would fit clearly better (a tilted photo).
 /// Landmarks with `verify_only == true` are excluded from the solve and reported as check pins.
 pub fn solve_camera_pnp(
     landmarks: &[FitLandmark],
@@ -2426,6 +2443,7 @@ pub fn solve_camera_pnp(
     height: u32,
     initial: &RenderOptions,
     lock_fov: bool,
+    fit_roll: bool,
 ) -> Result<PnpSolveResult, String> {
     let active: Vec<&FitLandmark> = landmarks.iter().filter(|l| !l.verify_only).collect();
     if active.len() < 3 {
@@ -2476,7 +2494,7 @@ pub fn solve_camera_pnp(
         .max(0.05);
 
     // Evaluate pure reprojection MSE (px^2), optionally regularized loss, and closed-form optimal `(ox, oy)`
-    let eval_pose_raw = |yaw_deg: f32, pitch_deg: f32, dist: f32, fov_deg: f32, apply_fov_bounds: bool| -> (f32, f32, [f32; 2]) {
+    let eval_pose_raw = |yaw_deg: f32, pitch_deg: f32, roll_deg: f32, dist: f32, fov_deg: f32, apply_fov_bounds: bool| -> (f32, f32, [f32; 2]) {
         let pitch_c = pitch_deg.clamp(-85.0, 85.0);
         let fov_c = if apply_fov_bounds {
             fov_deg.clamp(PNP_FREE_FOV_MIN, PNP_FREE_FOV_MAX)
@@ -2484,7 +2502,7 @@ pub fn solve_camera_pnp(
             fov_deg.clamp(FOV_MIN_DEG, FOV_MAX_DEG)
         };
         let d = dist.clamp(min_dist, max_dist);
-        let (right, up, forward) = build_camera_basis(yaw_deg, pitch_c);
+        let (right, up, forward) = build_camera_basis(yaw_deg, pitch_c, roll_deg);
         let tan_y = (fov_c.to_radians() * 0.5).tan();
         let tan_x = tan_y * aspect;
 
@@ -2563,7 +2581,9 @@ pub fn solve_camera_pnp(
     };
 
     // 1. Global coarse grid search over yaw x pitch (analytically estimating distance per angle)
-    let mut seeds: Vec<(f32, [f32; 4])> = Vec::new();
+    // Parameter vectors: [yaw, pitch, ln(distance), fov, roll]
+    let roll0 = initial.roll_deg;
+    let mut seeds: Vec<(f32, [f32; 5])> = Vec::new();
     let seed_fov = if free_fov {
         fixed_fov.clamp(PNP_FREE_FOV_MIN, PNP_FREE_FOV_MAX)
     } else {
@@ -2575,7 +2595,7 @@ pub fn solve_camera_pnp(
         let yaw = -180.0 + yi as f32 * 15.0;
         for pi in 0..9 {
             let pitch = -60.0 + pi as f32 * 15.0;
-            let (right, up, _forward) = build_camera_basis(yaw, pitch);
+            let (right, up, _forward) = build_camera_basis(yaw, pitch, roll0);
             let std_3d = (rel_pts
                 .iter()
                 .map(|r| (r.dot(right) / tan_x0).powi(2) + (r.dot(up) / tan_y0).powi(2))
@@ -2584,8 +2604,8 @@ pub fn solve_camera_pnp(
                 .sqrt()
                 .max(0.05);
             let d_est = (std_3d / std_2d).clamp(spread * 1.15, max_dist * 0.9);
-            let (loss, _, _) = eval_pose_raw(yaw, pitch, d_est, seed_fov, free_fov);
-            seeds.push((loss, [yaw, pitch, d_est.ln(), seed_fov]));
+            let (loss, _, _) = eval_pose_raw(yaw, pitch, roll0, d_est, seed_fov, free_fov);
+            seeds.push((loss, [yaw, pitch, d_est.ln(), seed_fov, roll0]));
         }
     }
     // Also seed from the user's current camera options
@@ -2594,22 +2614,24 @@ pub fn solve_camera_pnp(
             .distance
             .unwrap_or((spread / tan_y0).clamp(spread * 1.5, max_dist * 0.5))
             .clamp(min_dist, max_dist);
-        let (loss, _, _) = eval_pose_raw(initial.yaw_deg, initial.pitch_deg, d_init, seed_fov, free_fov);
-        seeds.push((loss, [initial.yaw_deg, initial.pitch_deg, d_init.ln(), seed_fov]));
+        let (loss, _, _) = eval_pose_raw(initial.yaw_deg, initial.pitch_deg, roll0, d_init, seed_fov, free_fov);
+        seeds.push((loss, [initial.yaw_deg, initial.pitch_deg, d_init.ln(), seed_fov, roll0]));
     }
     seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // Nelder-Mead simplex optimizer helper parameterized by dimension (3D locked-FOV or 4D free-FOV)
-    let run_nm_fn = |dim: usize,
-                     start: [f32; 4],
-                     step: [f32; 4],
+    // Nelder-Mead simplex optimizer over the free parameters `free` (indices into the vector);
+    // the others keep their value from `start`
+    let run_nm_fn = |free: &[usize],
+                     start: [f32; 5],
+                     step: [f32; 5],
                      iters: usize,
-                     eval_fn: &dyn Fn(&[f32; 4]) -> f32|
-     -> (f32, [f32; 4]) {
+                     eval_fn: &dyn Fn(&[f32; 5]) -> f32|
+     -> (f32, [f32; 5]) {
+        let dim = free.len();
         let m = dim + 1;
         let mut simp = vec![start; m];
-        for k in 0..dim {
-            simp[k + 1][k] += step[k];
+        for (j, &k) in free.iter().enumerate() {
+            simp[j + 1][k] += step[k];
         }
         let mut fvals: Vec<f32> = simp.iter().map(eval_fn).collect();
 
@@ -2624,24 +2646,20 @@ pub fn solve_camera_pnp(
                 break;
             }
 
-            let mut centroid = [0.0f32; 4];
-            for &idx in &order[..dim] {
-                for k in 0..dim {
-                    centroid[k] += simp[idx][k];
+            let mut centroid = start;
+            for &k in free {
+                centroid[k] = order[..dim].iter().map(|&idx| simp[idx][k]).sum::<f32>() / dim as f32;
+            }
+            // a point along the line from the centroid through the worst vertex
+            let along = |t: f32| -> [f32; 5] {
+                let mut x = start;
+                for &k in free {
+                    x[k] = centroid[k] + t * (simp[worst][k] - centroid[k]);
                 }
-            }
-            for k in 0..dim {
-                centroid[k] /= dim as f32;
-            }
+                x
+            };
 
-            let mut xr = [0.0f32; 4];
-            for k in 0..4 {
-                xr[k] = if k < dim {
-                    centroid[k] + (centroid[k] - simp[worst][k])
-                } else {
-                    start[k]
-                };
-            }
+            let xr = along(-1.0);
             let fr = eval_fn(&xr);
             if fr < fvals[second_worst] && fr >= fvals[best] {
                 simp[worst] = xr;
@@ -2649,14 +2667,7 @@ pub fn solve_camera_pnp(
                 continue;
             }
             if fr < fvals[best] {
-                let mut xe = [0.0f32; 4];
-                for k in 0..4 {
-                    xe[k] = if k < dim {
-                        centroid[k] + 2.0 * (xr[k] - centroid[k])
-                    } else {
-                        start[k]
-                    };
-                }
+                let xe = along(-2.0);
                 let fe = eval_fn(&xe);
                 if fe < fr {
                     simp[worst] = xe;
@@ -2667,14 +2678,7 @@ pub fn solve_camera_pnp(
                 }
                 continue;
             }
-            let mut xc = [0.0f32; 4];
-            for k in 0..4 {
-                xc[k] = if k < dim {
-                    centroid[k] + 0.5 * (simp[worst][k] - centroid[k])
-                } else {
-                    start[k]
-                };
-            }
+            let xc = along(0.5);
             let fc = eval_fn(&xc);
             if fc < fvals[worst] {
                 simp[worst] = xc;
@@ -2683,7 +2687,7 @@ pub fn solve_camera_pnp(
             }
             let xb = simp[best];
             for &idx in &order[1..] {
-                for k in 0..dim {
+                for &k in free {
                     simp[idx][k] = xb[k] + 0.5 * (simp[idx][k] - xb[k]);
                 }
                 fvals[idx] = eval_fn(&simp[idx]);
@@ -2698,16 +2702,22 @@ pub fn solve_camera_pnp(
         (fvals[best_i], simp[best_i])
     };
 
-    let dim = if free_fov { 4usize } else { 3usize };
-    let eval_main = |v: &[f32; 4]| -> f32 {
+    let mut free: Vec<usize> = vec![0, 1, 2];
+    if free_fov {
+        free.push(3);
+    }
+    if fit_roll {
+        free.push(4);
+    }
+    let eval_main = |v: &[f32; 5]| -> f32 {
         let fov = if free_fov { v[3] } else { fixed_fov };
-        eval_pose_raw(v[0], v[1], v[2].exp(), fov, free_fov).0
+        eval_pose_raw(v[0], v[1], v[4], v[2].exp(), fov, free_fov).0
     };
 
     // Multi-start polish from top 6 diverse seeds
     let mut best_loss = f32::INFINITY;
     let mut best_params = seeds[0].1;
-    let mut tried: Vec<[f32; 4]> = Vec::new();
+    let mut tried: Vec<[f32; 5]> = Vec::new();
     for &(_, cand) in &seeds {
         let too_close = tried.iter().any(|p| {
             let dy = ((p[0] - cand[0] + 540.0) % 360.0 - 180.0).abs();
@@ -2717,8 +2727,8 @@ pub fn solve_camera_pnp(
             continue;
         }
         tried.push(cand);
-        let (_, p1) = run_nm_fn(dim, cand, [10.0, 8.0, 0.25, 8.0], 260, &eval_main);
-        let (l2, p2) = run_nm_fn(dim, p1, [2.0, 1.5, 0.06, 2.5], 200, &eval_main);
+        let (_, p1) = run_nm_fn(&free, cand, [10.0, 8.0, 0.25, 8.0, 6.0], 260, &eval_main);
+        let (l2, p2) = run_nm_fn(&free, p1, [2.0, 1.5, 0.06, 2.5, 1.5], 200, &eval_main);
         if l2 < best_loss {
             best_loss = l2;
             best_params = p2;
@@ -2727,7 +2737,7 @@ pub fn solve_camera_pnp(
             break;
         }
     }
-    let (_, best_params) = run_nm_fn(dim, best_params, [0.4, 0.3, 0.015, 0.6], 160, &eval_main);
+    let (_, best_params) = run_nm_fn(&free, best_params, [0.4, 0.3, 0.015, 0.6, 0.3], 160, &eval_main);
 
     let mut yaw_deg = (best_params[0] + 180.0).rem_euclid(360.0) - 180.0;
     if yaw_deg <= -180.0 {
@@ -2740,7 +2750,12 @@ pub fn solve_camera_pnp(
     } else {
         fixed_fov
     };
-    let (_, _, offset) = eval_pose_raw(yaw_deg, pitch_deg, distance, fov_deg, free_fov);
+    let roll_deg = if fit_roll {
+        (best_params[4] + 180.0).rem_euclid(360.0) - 180.0
+    } else {
+        roll0
+    };
+    let (_, _, offset) = eval_pose_raw(yaw_deg, pitch_deg, roll_deg, distance, fov_deg, free_fov);
 
     // Build exact Camera matching `solve_auto_camera` to verify exact projections & residuals
     let mut verify_opts = initial.clone();
@@ -2748,6 +2763,7 @@ pub fn solve_camera_pnp(
     verify_opts.height = height;
     verify_opts.yaw_deg = yaw_deg;
     verify_opts.pitch_deg = pitch_deg;
+    verify_opts.roll_deg = roll_deg;
     verify_opts.fov_deg = fov_deg;
     verify_opts.target = Some(target);
     verify_opts.distance = Some(distance);
@@ -2812,17 +2828,18 @@ pub fn solve_camera_pnp(
         let probe_fov_rmse = |test_fov: f32| -> f32 {
             let tan_t = (test_fov.to_radians() * 0.5).tan();
             let d_scaled = (distance * tan_best / tan_t).clamp(min_dist, max_dist);
-            let eval_fixed = |v: &[f32; 4]| -> f32 {
-                eval_pose_raw(v[0], v[1], v[2].exp(), test_fov, false).1
+            let eval_fixed = |v: &[f32; 5]| -> f32 {
+                eval_pose_raw(v[0], v[1], v[4], v[2].exp(), test_fov, false).1
             };
+            let probe_free: &[usize] = if fit_roll { &[0, 1, 2, 4] } else { &[0, 1, 2] };
             let (_, p_opt) = run_nm_fn(
-                3,
-                [yaw_deg, pitch_deg, d_scaled.ln(), test_fov],
-                [1.5, 1.0, 0.08, 0.0],
+                probe_free,
+                [yaw_deg, pitch_deg, d_scaled.ln(), test_fov, roll_deg],
+                [1.5, 1.0, 0.08, 0.0, 0.5],
                 120,
                 &eval_fixed,
             );
-            eval_pose_raw(p_opt[0], p_opt[1], p_opt[2].exp(), test_fov, false)
+            eval_pose_raw(p_opt[0], p_opt[1], p_opt[4], p_opt[2].exp(), test_fov, false)
                 .1
                 .max(0.0)
                 .sqrt()
@@ -2847,9 +2864,28 @@ pub fn solve_camera_pnp(
         }
     }
 
+    // A tilted reference with roll locked: would freeing roll fit clearly better?
+    if !fit_roll && !ortho && active.len() >= 4 {
+        let start = [yaw_deg, pitch_deg, distance.ln(), fov_deg, roll_deg];
+        let mut free_r = free.clone();
+        free_r.push(4);
+        let (_, p_r) = run_nm_fn(&free_r, start, [0.4, 0.3, 0.015, 0.6, 2.0], 240, &eval_main);
+        let fov_r = if free_fov { p_r[3] } else { fixed_fov };
+        let rmse_now = eval_pose_raw(yaw_deg, pitch_deg, roll_deg, distance, fov_deg, free_fov).1.max(0.0).sqrt();
+        let rmse_r = eval_pose_raw(p_r[0], p_r[1], p_r[4], p_r[2].exp(), fov_r, free_fov).1.max(0.0).sqrt();
+        if rmse_r < 0.85 * rmse_now && rmse_now - rmse_r > 1.0 {
+            warnings.push(format!(
+                "reference looks rolled: rmse {rmse_now:.2}px -> {rmse_r:.2}px with roll free (roll={:.2} deg) — pass --fit-roll",
+                p_r[4]
+            ));
+        }
+    }
+
     Ok(PnpSolveResult {
         yaw_deg,
         pitch_deg,
+        roll_deg,
+        roll_free: fit_roll,
         fov_deg,
         fov_locked: !free_fov,
         target,
@@ -3385,11 +3421,87 @@ mod tests {
             fov_deg: 45.0,
             ..RenderOptions::default()
         };
-        let res = solve_camera_pnp(&landmarks, 960, 720, &bad_init, false).unwrap();
+        let res = solve_camera_pnp(&landmarks, 960, 720, &bad_init, false, false).unwrap();
         assert!(res.rmse_px < 0.5, "expected <0.5px RMSE, got {:.3}px", res.rmse_px);
         assert!((res.yaw_deg - gt.yaw_deg).abs() < 0.4, "yaw mismatch: {}", res.yaw_deg);
         assert!((res.pitch_deg - gt.pitch_deg).abs() < 0.4, "pitch mismatch: {}", res.pitch_deg);
         assert!((res.fov_deg - gt.fov_deg).abs() < 1.0, "fov mismatch: {}", res.fov_deg);
+    }
+
+    /// Pins projected through a camera rolled `roll` degrees (a tilted photo).
+    fn rolled_reference(roll: f32) -> (RenderOptions, Vec<FitLandmark>) {
+        let gt = RenderOptions {
+            width: 960,
+            height: 720,
+            yaw_deg: -35.0,
+            pitch_deg: 12.0,
+            roll_deg: roll,
+            fov_deg: 32.0,
+            target: Some(Vec3::new(0.2, 1.4, 0.0)),
+            distance: Some(14.0),
+            offset: [0.08, -0.05],
+            ..RenderOptions::default()
+        };
+        let cam = solve_auto_camera(&Mesh::new(), &gt);
+        let pts = [
+            Vec3::new(0.0, 1.1, 2.3),
+            Vec3::new(-0.9, 2.9, -2.5),
+            Vec3::new(0.9, 2.9, -2.5),
+            Vec3::new(3.1, 1.2, -1.6),
+            Vec3::new(-3.1, 1.2, -1.6),
+            Vec3::new(0.9, 0.05, 1.1),
+            Vec3::new(-0.9, 0.05, -1.5),
+            Vec3::new(0.0, 3.6, 0.4),
+        ];
+        let landmarks = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let (sx, sy, _) = cam.project(p, 960.0, 720.0).unwrap();
+                FitLandmark { label: format!("p{i}"), world: p, uv: [sx / 960.0, sy / 720.0], verify_only: false }
+            })
+            .collect();
+        (gt, landmarks)
+    }
+
+    #[test]
+    fn roll_turns_the_picture_counter_clockwise() {
+        let level = RenderOptions { width: 800, height: 800, yaw_deg: 0.0, pitch_deg: 0.0, fov_deg: 40.0,
+                                    target: Some(Vec3::ZERO), distance: Some(10.0), ..RenderOptions::default() };
+        let rolled = RenderOptions { roll_deg: 10.0, ..level.clone() };
+        let p = Vec3::new(2.0, 0.0, 0.0); // right of the target, on the level horizon
+        let (_, y0, _) = solve_auto_camera(&Mesh::new(), &level).project(p, 800.0, 800.0).unwrap();
+        let (x1, y1, _) = solve_auto_camera(&Mesh::new(), &rolled).project(p, 800.0, 800.0).unwrap();
+        assert!((y0 - 400.0).abs() < 1e-3);
+        assert!(y1 < 380.0 && x1 > 400.0, "a point right of centre rises: ({x1}, {y1})");
+        // the target itself stays put: roll is about the view axis
+        let (cx, cy, _) = solve_auto_camera(&Mesh::new(), &rolled).project(Vec3::ZERO, 800.0, 800.0).unwrap();
+        assert!((cx - 400.0).abs() < 1e-3 && (cy - 400.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pnp_fits_roll_of_a_tilted_reference_and_suggests_it_when_locked() {
+        let (gt, landmarks) = rolled_reference(7.0);
+        let init = RenderOptions { width: 960, height: 720, ..RenderOptions::default() };
+        let res = solve_camera_pnp(&landmarks, 960, 720, &init, false, true).unwrap();
+        assert!(res.roll_free);
+        assert!(res.rmse_px < 0.5, "expected <0.5px RMSE, got {:.3}px", res.rmse_px);
+        assert!((res.roll_deg - gt.roll_deg).abs() < 0.3, "roll mismatch: {}", res.roll_deg);
+        assert!((res.yaw_deg - gt.yaw_deg).abs() < 0.5, "yaw mismatch: {}", res.yaw_deg);
+        assert!((res.pitch_deg - gt.pitch_deg).abs() < 0.5, "pitch mismatch: {}", res.pitch_deg);
+
+        // roll locked at 0: a worse fit, and a warning pointing at --fit-roll
+        let locked = solve_camera_pnp(&landmarks, 960, 720, &init, false, false).unwrap();
+        assert!(!locked.roll_free && locked.roll_deg == 0.0);
+        assert!(locked.rmse_px > 5.0, "a 7 deg tilt should not fit level: {:.2}px", locked.rmse_px);
+        assert!(locked.warnings.iter().any(|w| w.contains("--fit-roll")), "{:?}", locked.warnings);
+
+        // a level reference: no such warning, and a free roll stays level
+        let (_, level) = rolled_reference(0.0);
+        let res0 = solve_camera_pnp(&level, 960, 720, &init, false, false).unwrap();
+        assert!(!res0.warnings.iter().any(|w| w.contains("--fit-roll")), "{:?}", res0.warnings);
+        let res0f = solve_camera_pnp(&level, 960, 720, &init, false, true).unwrap();
+        assert!(res0f.roll_deg.abs() < 0.2, "level reference solved with roll {}", res0f.roll_deg);
     }
 
     #[test]
@@ -3441,14 +3553,14 @@ mod tests {
             fov_deg: 7.5,
             ..RenderOptions::default()
         };
-        let res = solve_camera_pnp(&landmarks, 960, 720, &init, true).unwrap();
+        let res = solve_camera_pnp(&landmarks, 960, 720, &init, true, false).unwrap();
         assert!(res.fov_locked);
         assert!((res.fov_deg - 7.5).abs() < 1e-4, "locked fov altered: {}", res.fov_deg);
         assert!(res.rmse_px < 0.3, "expected <0.3px RMSE at locked fov=7.5, got {:.3}px", res.rmse_px);
         assert!(res.verify_rmse_px.unwrap_or(0.0) > 100.0, "verify outlier should have large residual");
 
         // Free telephoto solve should also reach ~7.5 deg without hitting the old 15-deg clamp
-        let res_free = solve_camera_pnp(&landmarks, 960, 720, &RenderOptions { width: 960, height: 720, ..Default::default() }, false).unwrap();
+        let res_free = solve_camera_pnp(&landmarks, 960, 720, &RenderOptions { width: 960, height: 720, ..Default::default() }, false, false).unwrap();
         assert!(res_free.fov_deg < 12.0, "expected telephoto fov < 12 deg, got {:.2}", res_free.fov_deg);
         assert!(res_free.rmse_px < 0.5, "free telephoto rmse too high: {:.3}", res_free.rmse_px);
 
@@ -3461,7 +3573,7 @@ mod tests {
 
         // Invalid locked FOV must return a clear error
         let bad_fov = RenderOptions { width: 960, height: 720, fov_deg: 1.0, ..Default::default() };
-        assert!(solve_camera_pnp(&landmarks, 960, 720, &bad_fov, true).is_err());
+        assert!(solve_camera_pnp(&landmarks, 960, 720, &bad_fov, true, false).is_err());
     }
 
     #[test]
