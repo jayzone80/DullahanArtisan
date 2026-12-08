@@ -1,6 +1,6 @@
 # Dullahan Artisan (`artisan`)
 
-> **A headless, single-binary (~2.3 MB) game-asset compiler written in zero-dependency Rust — built for LLMs to author 3D PBR models, rigs & animations, seamless baked textures, eroded terrains, procedural SFX/music, and 2D Game-UI SVGs directly from plaintext DSLs, with built-in visual & acoustic QA and no MCP servers required.**
+> **A headless, single-binary (~2.8 MB) game-asset compiler written in zero-dependency Rust — built for LLMs to author 3D PBR models, rigs & animations, seamless baked & procedural PBR textures, eroded terrains, procedural SFX/music, and 2D Game-UI SVGs directly from plaintext DSLs, with built-in visual & acoustic QA and no MCP servers required.**
 
 Dullahan Artisan replaces fragile GUI and MCP round-trips with compact, line-oriented plaintext DSLs (`.pal`, `.mdl`, `.tex`, `.ptex`, `.ter`, `.sfx`, `.kit`, `.svg`) that compile straight into validated, engine-ready **`.glb`/`.gltf`**, **PBR texture sets**, **16-bit heightmaps & biome weightmaps**, **16-bit PCM `.wav`**, and **alpha-bled `.png`** UI sprites — complete with software PBR rendering, rig/animation/socket overlays, terrain & texture diagnostics, audio spectrograms, and SVG visual QA previews.
 
@@ -148,7 +148,7 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 ## Features by Category
 
 ### Core Philosophy
-- **Zero-Dependency Single Binary**: ~**2.3 MB** native static executable (`std`-only Rust) for **Linux, macOS, and Windows** with millisecond startup.
+- **Zero-Dependency Single Binary**: ~**2.8 MB** native static executable (`std`-only Rust) for **Linux, macOS, and Windows** with millisecond startup.
 - **LLM-Native Plaintext DSLs (No MCP Required)**: Compact line-oriented syntax with `$var` math expressions, semantic material/voice names, `@id` part tagging, and `artisan spec` built straight into the binary.
 - **Engine-Ready Standards**: Exports validated glTF 2.0 / GLB, PNG, and 16-bit PCM WAV ready for **Godot 4, Unreal Engine 5, Unity, Three.js, and Blender**.
 
