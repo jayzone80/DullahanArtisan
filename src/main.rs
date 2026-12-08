@@ -10,8 +10,9 @@ use dullahan_artisan::mesh::lod::decimate_mesh_lod;
 use dullahan_artisan::mesh::palette::Palette;
 use dullahan_artisan::mesh::parser::load_and_compile_model_with_overrides;
 use dullahan_artisan::mesh::render::{
-    render_anim_paths_png, render_anim_sheet_png, render_to_png, render_turntable_png,
-    solve_camera_pnp, CompareMode, FitLandmark, RefImage, RenderMode, RenderOptions,
+    project_probe_points, render_anim_paths_png, render_anim_sheet_png, render_to_png,
+    render_turntable_png, solve_camera_pnp, CompareMode, FitLandmark, ProbePoint, RefImage,
+    RenderMode, RenderOptions,
 };
 use dullahan_artisan::mesh::validator::{validate_file as validate_gltf_file, validate_glb_bytes, validate_gltf_json_str};
 use dullahan_artisan::sfx::diagnostics::{analyze_wav, render_diagnostic_png};
@@ -27,6 +28,29 @@ use dullahan_artisan::terrain::sim::{build_from_heightmap_png, simulate_terrain}
 use dullahan_artisan::tex::bake::bake_texture;
 use dullahan_artisan::tex::parser::{load_tex_file, NormalConvention};
 use dullahan_artisan::tex::preview::render_tex_preview_png;
+
+/// Shadow `std::println!` so piped commands like `artisan ... | head -1` exit cleanly
+/// with status 0 instead of panicking on `BrokenPipe` (`EPIPE`).
+macro_rules! println {
+    () => {{
+        use std::io::Write;
+        if let Err(e) = writeln!(std::io::stdout()) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+            panic!("failed printing to stdout: {e}");
+        }
+    }};
+    ($($arg:tt)*) => {{
+        use std::io::Write;
+        if let Err(e) = writeln!(std::io::stdout(), $($arg)*) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+            panic!("failed printing to stdout: {e}");
+        }
+    }};
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -174,6 +198,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let mut lod_specs: Vec<f32> = Vec::new();
     let mut ref_path: Option<PathBuf> = None;
     let mut fit_pts_specs: Vec<String> = Vec::new();
+    let mut probe_pts_specs: Vec<String> = Vec::new();
     let mut load_camera_name: Option<String> = None;
     let mut save_camera_name: Option<String> = None;
     let mut yaw_ov: Option<f32> = None;
@@ -362,8 +387,38 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             }
             "--fit-pts" | "--pnp" => {
                 i += 1;
-                let s = args.get(i).ok_or("--fit-pts requires '[label:]x,y,z=u,v; ...'")?;
+                let s = args.get(i).ok_or("--fit-pts requires '[label[!]:]x,y,z=u,v; ...'")?;
                 fit_pts_specs.push(s.clone());
+            }
+            "--probe-pts" | "--probe" => {
+                i += 1;
+                let s = args.get(i).ok_or("--probe-pts requires '[label:]x,y,z; ...'")?;
+                probe_pts_specs.push(s.clone());
+            }
+            "--crop" => {
+                i += 1;
+                let s = args.get(i).ok_or("--crop requires u0,v0,u1,v1 in [0..1]")?;
+                let vals: Vec<f32> = s
+                    .split(',')
+                    .map(|p| p.trim().parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("bad --crop '{s}' (expected u0,v0,u1,v1)"))?;
+                if vals.len() != 4 {
+                    return Err(format!("bad --crop '{s}' (expected 4 floats u0,v0,u1,v1)"));
+                }
+                let [u0, v0, u1, v1] = [vals[0], vals[1], vals[2], vals[3]];
+                if !(0.0..1.0).contains(&u0)
+                    || !(0.0..1.0).contains(&v0)
+                    || u1 <= u0
+                    || u1 > 1.0
+                    || v1 <= v0
+                    || v1 > 1.0
+                {
+                    return Err(format!(
+                        "bad --crop '{s}' (require 0 <= u0 < u1 <= 1 and 0 <= v0 < v1 <= 1)"
+                    ));
+                }
+                opts.crop = Some([u0, v0, u1, v1]);
             }
             "--overlay-opacity" => {
                 i += 1;
@@ -510,7 +565,36 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
     let (mut parsed, palette, _pal_path) =
         load_and_compile_model_with_overrides(&in_path, pal_override.as_deref(), &cli_overrides)?;
 
-    // Optional 2D-3D landmark PnP camera solve (`--fit-pts "[label:]x,y,z=u,v; ..."`)
+    // Helper to resolve `x,y,z`, `@part` center, or `socket` name against the compiled mesh
+    let resolve_3d = |pt3_str: &str, flag_name: &str, default_prefix: &str, idx: usize| -> Result<(Vec3, String), String> {
+        if let Some(part_name) = pt3_str.strip_prefix('@') {
+            let bb = parsed.mesh.part_bounds.get(part_name).ok_or_else(|| {
+                format!("unknown {flag_name} part '@{part_name}'")
+            })?;
+            Ok((bb.center(), format!("@{part_name}")))
+        } else if let Some(sock) = parsed.mesh.sockets.iter().find(|s| s.name == pt3_str) {
+            Ok((sock.position, sock.name.clone()))
+        } else {
+            let coords: Vec<f32> = pt3_str
+                .split(',')
+                .map(|c| c.trim().parse::<f32>())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| {
+                    format!("bad {flag_name} 3D point '{pt3_str}' (expected x,y,z, @part, or socket name)")
+                })?;
+            if coords.len() != 3 {
+                return Err(format!(
+                    "bad {flag_name} 3D point '{pt3_str}' (expected 3 floats x,y,z)"
+                ));
+            }
+            Ok((
+                Vec3::new(coords[0], coords[1], coords[2]),
+                format!("{default_prefix}{}", idx + 1),
+            ))
+        }
+    };
+
+    // Optional 2D-3D landmark PnP camera solve (`--fit-pts "[label[!]:]x,y,z=u,v; ..."`)
     if !fit_pts_specs.is_empty() {
         let (ref_w, ref_h) = opts
             .ref_image
@@ -526,38 +610,25 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                 }
                 let (lhs, rhs) = entry
                     .split_once('=')
-                    .ok_or_else(|| format!("bad --fit-pts entry '{entry}' (expected [label:]x,y,z=u,v)"))?;
-                let lhs = lhs.trim();
+                    .ok_or_else(|| format!("bad --fit-pts entry '{entry}' (expected [label[!]:]x,y,z=u,v)"))?;
+                let mut lhs = lhs.trim();
+                let mut verify_only = false;
+                if let Some(rest) = lhs.strip_prefix('!') {
+                    verify_only = true;
+                    lhs = rest.trim();
+                }
                 let (opt_label, pt3_str) = if let Some((l, rest)) = lhs.split_once(':') {
-                    (Some(l.trim().to_string()), rest.trim())
+                    let mut lt = l.trim();
+                    if let Some(stripped) = lt.strip_suffix('!') {
+                        verify_only = true;
+                        lt = stripped.trim();
+                    }
+                    let lbl = if lt.is_empty() { None } else { Some(lt.to_string()) };
+                    (lbl, rest.trim())
                 } else {
                     (None, lhs)
                 };
-                let (world, default_label) = if let Some(part_name) = pt3_str.strip_prefix('@') {
-                    let bb = parsed.mesh.part_bounds.get(part_name).ok_or_else(|| {
-                        format!("unknown --fit-pts part '@{part_name}'")
-                    })?;
-                    (bb.center(), format!("@{part_name}"))
-                } else if let Some(sock) = parsed.mesh.sockets.iter().find(|s| s.name == pt3_str) {
-                    (sock.position, sock.name.clone())
-                } else {
-                    let coords: Vec<f32> = pt3_str
-                        .split(',')
-                        .map(|c| c.trim().parse::<f32>())
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|_| {
-                            format!("bad --fit-pts 3D point '{pt3_str}' (expected x,y,z, @part, or socket name)")
-                        })?;
-                    if coords.len() != 3 {
-                        return Err(format!(
-                            "bad --fit-pts 3D point '{pt3_str}' (expected 3 floats x,y,z)"
-                        ));
-                    }
-                    (
-                        Vec3::new(coords[0], coords[1], coords[2]),
-                        format!("p{}", landmarks.len() + 1),
-                    )
-                };
+                let (world, default_label) = resolve_3d(pt3_str, "--fit-pts", "p", landmarks.len())?;
                 let uv_vals: Vec<f32> = rhs
                     .trim()
                     .split(',')
@@ -578,6 +649,7 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
                     label: opt_label.unwrap_or(default_label),
                     world,
                     uv,
+                    verify_only,
                 });
             }
         }
@@ -588,8 +660,13 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
         opts.target = Some(solved.target);
         opts.distance = Some(solved.distance);
         opts.offset = solved.offset;
+        let fov_tag = if solved.fov_locked { "fixed" } else { "free" };
+        let v_str = solved
+            .verify_rmse_px
+            .map(|vr| format!(" verify_rmse={vr:.2}px"))
+            .unwrap_or_default();
         println!(
-            "PNP solved: yaw={:.2} pitch={:.2} fov={:.2} target={:.3},{:.3},{:.3} dist={:.3} offset={:.4},{:.4} rmse={:.2}px max={:.2}px",
+            "PNP solved: yaw={:.2} pitch={:.2} fov={:.2}({fov_tag}) target={:.3},{:.3},{:.3} dist={:.3} offset={:.4},{:.4} rmse={:.2}px max={:.2}px{v_str}",
             solved.yaw_deg,
             solved.pitch_deg,
             solved.fov_deg,
@@ -602,9 +679,13 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             solved.rmse_px,
             solved.max_err_px,
         );
+        for w in &solved.warnings {
+            println!("PNP WARN: {w}");
+        }
         for r in &solved.residuals {
+            let role = if r.verify_only { " [verify]" } else { "" };
             println!(
-                "  pin {:<12} target=({:.3},{:.3}) proj=({:.3},{:.3}) err={:.1}px",
+                "  pin {:<12} target=({:.3},{:.3}) proj=({:.3},{:.3}) err={:.1}px{role}",
                 r.label, r.target_uv[0], r.target_uv[1], r.proj_uv[0], r.proj_uv[1], r.err_px
             );
         }
@@ -623,6 +704,46 @@ fn cmd_mesh(args: &[String]) -> Result<(), String> {
             offset: opts.offset,
         };
         save_camera_preset(&cam_file, cname, &preset)?;
+    }
+
+    // Optional project-only 3D->2D probe (`--probe-pts "[label:]x,y,z; ..."`) through active/saved camera
+    if !probe_pts_specs.is_empty() {
+        let mut probes: Vec<ProbePoint> = Vec::new();
+        for spec in &probe_pts_specs {
+            for raw in spec.split(';') {
+                let entry = raw.trim();
+                if entry.is_empty() {
+                    continue;
+                }
+                let (opt_label, pt3_str) = if let Some((l, rest)) = entry.split_once(':') {
+                    let lt = l.trim();
+                    (if lt.is_empty() { None } else { Some(lt.to_string()) }, rest.trim())
+                } else {
+                    (None, entry)
+                };
+                let (world, default_label) = resolve_3d(pt3_str, "--probe-pts", "q", probes.len())?;
+                probes.push(ProbePoint {
+                    label: opt_label.unwrap_or(default_label),
+                    world,
+                });
+            }
+        }
+        let results = project_probe_points(&parsed.mesh, &probes, &opts);
+        println!("PROBE ({}x{}):", opts.width, opts.height);
+        for r in &results {
+            if let (Some(uv), Some(px), Some(z)) = (r.uv, r.px, r.depth) {
+                println!(
+                    "  probe {:<12} world=({:.3},{:.3},{:.3}) uv=({:.4},{:.4}) px=({:.1},{:.1}) z={:.2}",
+                    r.label, r.world.x, r.world.y, r.world.z, uv[0], uv[1], px[0], px[1], z
+                );
+            } else {
+                println!(
+                    "  probe {:<12} world=({:.3},{:.3},{:.3}) BEHIND_CAMERA",
+                    r.label, r.world.x, r.world.y, r.world.z
+                );
+            }
+        }
+        opts.probe_pins = results;
     }
 
     for (mname, w) in &cli_morphs {
@@ -1810,8 +1931,8 @@ USAGE:
   artisan mesh <file.mdl> [-p <pal>] [-o <out.glb|.gltf>] [--ext-pal <prefix>]
                [--ov old:new[,old2:new2]] [--morph name:w[,...]] [--bake-ao] [--ao-samples N] [--ao-radius R] [--ao-strength S]
                [--tris N] [--lod r1,r2,...] [--render <png>] [--turn <png>] [--focus <id>] [--only ids] [--hide ids]
-               [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid]
-               [--fit-pts "[label:]x,y,z=u,v; ..."] [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
+               [--mode shaded|matcap|orientation|normals|silhouette] [--ref <png> --compare side-by-side|overlay|silhouette|contour|wire|grid] [--crop u0,v0,u1,v1]
+               [--fit-pts "[label[!]:]x,y,z=u,v; ..."] [--probe-pts "[label:]x,y,z; ..."] [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--fov D] [--fill F]
                [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
@@ -1911,6 +2032,7 @@ Primitives (1 line each; prefix `!` on any curve vertex to pin a sharp corner):
   rib [@id] <mat> <x,y,z> <w0,w1,h[,curve]>   [seg=4] [ds=1] [off=.001] [fc=...]   (curved tapered blade/ribbon)
 Universal flags:
   r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/sweep/skin/hull/ter)
+      (TRS order: T(pos)*Rz*Ry*Rx*S — r= rotates local geometry around its origin before translating by pos; a=o prisms rotate around 2D (0,0))
   m=x|y|z|xz  sm=0|1|w (crease-aware smooth)  wn=1|2..12 (face-weighted normals for crisp 1-seg bevels!)
   subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases & <=120 deg patch corners)
   grad=[-]x|y|z|r[:t0..t1]|none               (projects gradient swatches; auto +Y on prims, shared bbox on grp/use)
@@ -1920,8 +2042,8 @@ Universal flags:
   rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
   fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
 CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --lattice  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
-            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette|contour|wire|grid
-            --fit-pts "[label:]x,y,z=u,v; ..."  --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
+            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette|contour|wire|grid --crop u0,v0,u1,v1
+            --fit-pts "[label[!]:]x,y,z=u,v; ..."  --probe-pts "[label:]x,y,z; ..."  --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
 "#
         );
     }

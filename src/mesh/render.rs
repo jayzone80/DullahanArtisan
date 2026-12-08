@@ -55,12 +55,20 @@ impl CompareMode {
     }
 }
 
+/// Valid vertical field-of-view bounds (degrees) shared across camera projection and PnP solving.
+pub const FOV_MIN_DEG: f32 = 3.0;
+pub const FOV_MAX_DEG: f32 = 120.0;
+const PNP_FREE_FOV_MIN: f32 = 3.0;
+const PNP_FREE_FOV_MAX: f32 = 90.0;
+
 #[derive(Debug, Clone)]
 pub struct FitLandmark {
     pub label: String,
     pub world: Vec3,
     /// Target normalized 2D reference coordinates in `[0..1]` (`u` left->right, `v` top->bottom).
     pub uv: [f32; 2],
+    /// When true, this landmark is excluded from the camera solve and only reported/drawn as a check pin.
+    pub verify_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +78,7 @@ pub struct FitLandmarkResidual {
     pub target_uv: [f32; 2],
     pub proj_uv: [f32; 2],
     pub err_px: f32,
+    pub verify_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -77,12 +86,30 @@ pub struct PnpSolveResult {
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub fov_deg: f32,
+    pub fov_locked: bool,
     pub target: Vec3,
     pub distance: f32,
     pub offset: [f32; 2],
     pub rmse_px: f32,
     pub max_err_px: f32,
+    pub verify_rmse_px: Option<f32>,
+    pub warnings: Vec<String>,
     pub residuals: Vec<FitLandmarkResidual>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProbePoint {
+    pub label: String,
+    pub world: Vec3,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProbeResult {
+    pub label: String,
+    pub world: Vec3,
+    pub uv: Option<[f32; 2]>,
+    pub px: Option<[f32; 2]>,
+    pub depth: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +145,10 @@ pub struct RenderOptions {
     pub ref_image: Option<RefImage>,
     pub compare_mode: CompareMode,
     pub overlay_opacity: f32,
+    /// Optional normalized crop rectangle `[u0, v0, u1, v1]` in `[0..1]` for zoomed reference/grid QA.
+    pub crop: Option<[f32; 4]>,
     pub fit_pins: Vec<FitLandmarkResidual>,
+    pub probe_pins: Vec<ProbeResult>,
     pub label: Option<String>,
 }
 
@@ -149,7 +179,9 @@ impl Default for RenderOptions {
             ref_image: None,
             compare_mode: CompareMode::SideBySide,
             overlay_opacity: 0.55,
+            crop: None,
             fit_pins: Vec::new(),
+            probe_pins: Vec::new(),
             label: None,
         }
     }
@@ -245,7 +277,7 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
     // Explicit manual distance override (used for exact reference camera matching & saved cameras)
     if let Some(dist) = opts.distance {
         let d = dist.max(0.05);
-        let tan_half_y = (opts.fov_deg.clamp(10.0, 120.0).to_radians() * 0.5).tan();
+        let tan_half_y = (opts.fov_deg.clamp(FOV_MIN_DEG, FOV_MAX_DEG).to_radians() * 0.5).tan();
         let tan_half_x = tan_half_y * aspect;
         if opts.ortho {
             let half_y = d * tan_half_y;
@@ -328,7 +360,7 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
         };
     }
 
-    let tan_half_y = (opts.fov_deg.clamp(10.0, 120.0).to_radians() * 0.5).tan();
+    let tan_half_y = (opts.fov_deg.clamp(FOV_MIN_DEG, FOV_MAX_DEG).to_radians() * 0.5).tan();
     let tan_half_x = tan_half_y * aspect;
     let min_z = local.iter().map(|v| v.z).fold(f32::INFINITY, f32::min);
     let mut ox = 0.0f32;
@@ -338,8 +370,8 @@ fn solve_auto_camera(mesh: &Mesh, opts: &RenderOptions) -> Camera {
     // Alternate binary search on distance `d` and view-plane offset `(ox, oy)` for pixel-exact framing
     for _ in 0..6 {
         let mut lo = (-min_z).max(0.0) + radius * 0.05 + 0.02;
-        let mut hi = lo + radius * 40.0 + 10.0;
-        for _ in 0..26 {
+        let mut hi = lo + radius * 160.0 + 20.0;
+        for _ in 0..28 {
             let mid = 0.5 * (lo + hi);
             let mut min_nx = f32::INFINITY;
             let mut max_nx = f32::NEG_INFINITY;
@@ -754,19 +786,23 @@ struct CompareGbuf {
 
 /// Render a single view of `mesh` into a raw RGBA `Canvas`.
 pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) -> Canvas {
+    let crop = opts.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
     if opts.compare_mode == CompareMode::Grid {
         if let Some(ref ref_img) = opts.ref_image {
             let w = opts.width.max(32) as usize;
             let h = opts.height.max(32) as usize;
-            let mut out = resize_rgba_bilinear(ref_img, w, h);
-            draw_ref_grid(&mut out);
+            let mut out = resize_rgba_bilinear_crop(ref_img, w, h, crop);
+            draw_ref_grid(&mut out, crop);
             if !opts.fit_pins.is_empty() {
-                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h);
+                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h, crop);
+            }
+            if !opts.probe_pins.is_empty() {
+                draw_probe_pins(&mut out, &opts.probe_pins, 0, w, h, crop);
             }
             return out;
         }
     }
-    let (canvas, gbuf) = render_view_canvas_with_gbuf(mesh, palette, opts);
+    let (mut canvas, gbuf) = render_view_canvas_with_gbuf(mesh, palette, opts);
     if let Some(ref ref_img) = opts.ref_image {
         let mut out = apply_reference_compare(
             &canvas,
@@ -776,18 +812,46 @@ pub fn render_view_canvas(mesh: &Mesh, palette: &Palette, opts: &RenderOptions) 
             opts.compare_mode,
             opts.overlay_opacity,
         );
+        let w = canvas.width;
+        let h = canvas.height;
+        if let Some(c) = opts.crop {
+            if opts.compare_mode != CompareMode::SideBySide {
+                out = crop_canvas_bilinear(&out, w, h, c);
+            }
+        }
+        let pin_crop = if opts.compare_mode == CompareMode::SideBySide {
+            [0.0, 0.0, 1.0, 1.0]
+        } else {
+            crop
+        };
         if !opts.fit_pins.is_empty() {
-            let w = canvas.width;
-            let h = canvas.height;
             if opts.compare_mode == CompareMode::SideBySide {
-                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h);
-                draw_fit_pins(&mut out, &opts.fit_pins, w as i32, w, h);
+                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h, pin_crop);
+                draw_fit_pins(&mut out, &opts.fit_pins, w as i32, w, h, pin_crop);
             } else {
-                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h);
+                draw_fit_pins(&mut out, &opts.fit_pins, 0, w, h, pin_crop);
+            }
+        }
+        if !opts.probe_pins.is_empty() {
+            if opts.compare_mode == CompareMode::SideBySide {
+                draw_probe_pins(&mut out, &opts.probe_pins, 0, w, h, pin_crop);
+                draw_probe_pins(&mut out, &opts.probe_pins, w as i32, w, h, pin_crop);
+            } else {
+                draw_probe_pins(&mut out, &opts.probe_pins, 0, w, h, pin_crop);
             }
         }
         out
     } else {
+        if let Some(c) = opts.crop {
+            let w = canvas.width;
+            let h = canvas.height;
+            canvas = crop_canvas_bilinear(&canvas, w, h, c);
+        }
+        if !opts.probe_pins.is_empty() {
+            let w = canvas.width;
+            let h = canvas.height;
+            draw_probe_pins(&mut canvas, &opts.probe_pins, 0, w, h, crop);
+        }
         canvas
     }
 }
@@ -1770,20 +1834,100 @@ fn apply_reference_compare(
         }
         CompareMode::Grid => {
             let mut out = ref_scaled;
-            draw_ref_grid(&mut out);
+            draw_ref_grid(&mut out, [0.0, 0.0, 1.0, 1.0]);
             out
         }
     }
 }
 
-/// Overlay a contrast-adaptive normalized `[0.00..1.00]` coordinate grid onto a reference canvas
-/// so agents and humans can read 2D landmark coordinates accurately for `--fit-pts` camera PnP.
-fn draw_ref_grid(canvas: &mut Canvas) {
+/// Bilinearly resample a normalized sub-rectangle `[u0, v0, u1, v1]` of `src` into `dst_w x dst_h`.
+fn resize_rgba_bilinear_crop(
+    src: &RefImage,
+    dst_w: usize,
+    dst_h: usize,
+    crop: [f32; 4],
+) -> Canvas {
+    let mut out = Canvas::new(dst_w, dst_h, [0, 0, 0, 255]);
+    let sw = src.width.max(1) as usize;
+    let sh = src.height.max(1) as usize;
+    let [u0, v0, u1, v1] = crop;
+    let du = (u1 - u0).max(1e-4);
+    let dv = (v1 - v0).max(1e-4);
+    for y in 0..dst_h {
+        let v = v0 + ((y as f32 + 0.5) / dst_h.max(1) as f32) * dv;
+        let fy = v * sh as f32 - 0.5;
+        let y0 = (fy.floor() as isize).clamp(0, sh as isize - 1) as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..dst_w {
+            let u = u0 + ((x as f32 + 0.5) / dst_w.max(1) as f32) * du;
+            let fx = u * sw as f32 - 0.5;
+            let x0 = (fx.floor() as isize).clamp(0, sw as isize - 1) as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+            let i00 = (y0 * sw + x0) * 4;
+            let i10 = (y0 * sw + x1) * 4;
+            let i01 = (y1 * sw + x0) * 4;
+            let i11 = (y1 * sw + x1) * 4;
+            let o = (y * dst_w + x) * 4;
+            for c in 0..4 {
+                let a = src.rgba[i00 + c] as f32 * (1.0 - tx) + src.rgba[i10 + c] as f32 * tx;
+                let b = src.rgba[i01 + c] as f32 * (1.0 - tx) + src.rgba[i11 + c] as f32 * tx;
+                out.rgba[o + c] = (a * (1.0 - ty) + b * ty).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn crop_canvas_bilinear(src: &Canvas, dst_w: usize, dst_h: usize, crop: [f32; 4]) -> Canvas {
+    let tmp = RefImage {
+        width: src.width as u32,
+        height: src.height as u32,
+        rgba: src.rgba.clone(),
+    };
+    resize_rgba_bilinear_crop(&tmp, dst_w, dst_h, crop)
+}
+
+/// Overlay a contrast-adaptive normalized `[0.00..1.00]` coordinate grid onto a reference canvas.
+/// When cropped to `[u0, v0, u1, v1]`, automatically refines tick spacing while labeling in
+/// **global full-image `[0..1]` coordinates** so read values paste straight into `--fit-pts`.
+fn draw_ref_grid(canvas: &mut Canvas, crop: [f32; 4]) {
     let w = canvas.width;
     let h = canvas.height;
     if w < 32 || h < 32 {
         return;
     }
+    let [u0, v0, u1, v1] = crop;
+    let du = (u1 - u0).max(1e-4);
+    let dv = (v1 - v0).max(1e-4);
+    let span = du.max(dv);
+
+    // Choose adaptive global major/minor grid step in units of 0.001 (integer milli-UV avoids float drift)
+    let (major_m, minor_m, decimals): (i32, i32, usize) = if span > 0.55 {
+        (100, 50, 1) // 0.10 major, 0.05 minor
+    } else if span > 0.25 {
+        (50, 10, 2) // 0.05 major, 0.01 minor
+    } else if span > 0.10 {
+        (20, 5, 2) // 0.02 major, 0.005 minor
+    } else {
+        (10, 2, 3) // 0.010 major, 0.002 minor
+    };
+
+    let fmt_coord = |milli: i32| -> String {
+        match decimals {
+            1 => format!("0.{}", milli / 100),
+            2 => format!("0.{:02}", milli / 10),
+            _ => format!("0.{:03}", milli),
+        }
+    };
+    let fmt_short = |milli: i32| -> String {
+        match decimals {
+            1 => format!(".{}", milli / 100),
+            2 => format!(".{:02}", milli / 10),
+            _ => format!(".{:03}", milli),
+        }
+    };
 
     let blend_adaptive = |c: &mut Canvas, x: usize, y: usize, major: bool| {
         if x >= c.width || y >= c.height {
@@ -1805,67 +1949,112 @@ fn draw_ref_grid(canvas: &mut Canvas) {
         c.set_px(x as i32, y as i32, col);
     };
 
-    // Minor lines every 0.05 (odd multiples of 5%)
-    for step in 1..20 {
-        if step % 2 == 0 {
-            continue;
+    let u0_m = (u0 * 1000.0).ceil() as i32;
+    let u1_m = (u1 * 1000.0).floor() as i32;
+    let v0_m = (v0 * 1000.0).ceil() as i32;
+    let v1_m = (v1 * 1000.0).floor() as i32;
+
+    let first_mult = |lo: i32, step: i32| -> i32 {
+        let r = lo.rem_euclid(step);
+        if r == 0 { lo } else { lo + (step - r) }
+    };
+
+    // Minor vertical & horizontal lines
+    let mut m = first_mult(u0_m.max(1), minor_m);
+    while m <= u1_m.min(999) {
+        if m % major_m != 0 {
+            let t = (m as f32 / 1000.0 - u0) / du;
+            if t > 0.002 && t < 0.998 {
+                let gx = (t * w as f32).round().clamp(0.0, (w - 1) as f32) as usize;
+                for y in 0..h {
+                    blend_adaptive(canvas, gx, y, false);
+                }
+            }
         }
-        let t = step as f32 / 20.0;
-        let gx = (t * w as f32).round().clamp(0.0, (w - 1) as f32) as usize;
-        let gy = (t * h as f32).round().clamp(0.0, (h - 1) as f32) as usize;
-        for y in 0..h {
-            blend_adaptive(canvas, gx, y, false);
+        m += minor_m;
+    }
+    let mut m = first_mult(v0_m.max(1), minor_m);
+    while m <= v1_m.min(999) {
+        if m % major_m != 0 {
+            let t = (m as f32 / 1000.0 - v0) / dv;
+            if t > 0.002 && t < 0.998 {
+                let gy = (t * h as f32).round().clamp(0.0, (h - 1) as f32) as usize;
+                for x in 0..w {
+                    blend_adaptive(canvas, x, gy, false);
+                }
+            }
         }
-        for x in 0..w {
-            blend_adaptive(canvas, x, gy, false);
-        }
+        m += minor_m;
     }
 
-    // Major lines every 0.10 (10% steps)
-    for step in 1..10 {
-        let t = step as f32 / 10.0;
-        let gx = (t * w as f32).round().clamp(0.0, (w - 1) as f32) as usize;
-        let gy = (t * h as f32).round().clamp(0.0, (h - 1) as f32) as usize;
-        for y in 0..h {
-            blend_adaptive(canvas, gx, y, true);
+    // Collect major tick coordinates
+    let mut major_us: Vec<(i32, i32)> = Vec::new();
+    let mut m = first_mult(u0_m.max(1), major_m);
+    while m <= u1_m.min(999) {
+        let t = (m as f32 / 1000.0 - u0) / du;
+        if t > 0.005 && t < 0.995 {
+            let gx = (t * w as f32).round().clamp(0.0, (w - 1) as f32) as i32;
+            for y in 0..h {
+                blend_adaptive(canvas, gx as usize, y, true);
+            }
+            major_us.push((m, gx));
         }
-        for x in 0..w {
-            blend_adaptive(canvas, x, gy, true);
+        m += major_m;
+    }
+    let mut major_vs: Vec<(i32, i32)> = Vec::new();
+    let mut m = first_mult(v0_m.max(1), major_m);
+    while m <= v1_m.min(999) {
+        let t = (m as f32 / 1000.0 - v0) / dv;
+        if t > 0.005 && t < 0.995 {
+            let gy = (t * h as f32).round().clamp(0.0, (h - 1) as f32) as i32;
+            for x in 0..w {
+                blend_adaptive(canvas, x, gy as usize, true);
+            }
+            major_vs.push((m, gy));
         }
+        m += major_m;
     }
 
-    // Subtle crosshairs at every 0.1 intersection + compact interior tags at 0.2/0.4/0.6/0.8
-    for vy in 1..10 {
-        let gy = ((vy as f32 / 10.0) * h as f32).round() as i32;
-        for vx in 1..10 {
-            let gx = ((vx as f32 / 10.0) * w as f32).round() as i32;
+    // Crosshairs at every major intersection + interior tags on alternating intersections
+    for (iy, &(vm, gy)) in major_vs.iter().enumerate() {
+        for (ix, &(um, gx)) in major_us.iter().enumerate() {
             canvas.fill_rect(gx - 3, gy, 7, 1, [255, 230, 80, 200]);
             canvas.fill_rect(gx, gy - 3, 1, 7, [255, 230, 80, 200]);
-            if vx % 2 == 0 && vy % 2 == 0 && w >= 420 && h >= 320 {
-                let tag = format!(".{vx},.{vy}");
+            if (ix + 1) % 2 == 0 && (iy + 1) % 2 == 0 && w >= 420 && h >= 320 {
+                let tag = format!("{},{}", fmt_short(um), fmt_short(vm));
                 let tw = (tag.len() as i32) * 6 + 4;
-                canvas.fill_rect(gx + 3, gy + 3, tw, 11, [12, 16, 24, 155]);
-                canvas.draw_text(gx + 5, gy + 5, &tag, [225, 248, 255, 235], 1);
+                if gx + 3 + tw < w as i32 - 30 && gy + 14 < h as i32 - 18 {
+                    canvas.fill_rect(gx + 3, gy + 3, tw, 11, [12, 16, 24, 160]);
+                    canvas.draw_text(gx + 5, gy + 5, &tag, [225, 248, 255, 235], 1);
+                }
             }
         }
     }
 
-    // Edge coordinate labels (`0.1`..`0.9`) along all 4 borders
-    for step in 1..10 {
-        let lbl = format!("0.{step}");
+    // Edge coordinate labels along all 4 borders (skip if labels would collide horizontally/vertically)
+    let mut last_tx = -1000i32;
+    for &(um, gx) in &major_us {
+        let lbl = fmt_coord(um);
         let lw = (lbl.len() as i32) * 6 + 4;
-        let gx = ((step as f32 / 10.0) * w as f32).round() as i32;
-        let gy = ((step as f32 / 10.0) * h as f32).round() as i32;
-
-        // Top & bottom (u)
         let tx = (gx - lw / 2).clamp(2, w as i32 - lw - 2);
+        if tx < last_tx + 4 {
+            continue;
+        }
+        last_tx = tx + lw;
         canvas.fill_rect(tx, 3, lw, 11, [12, 16, 24, 215]);
         canvas.draw_text(tx + 2, 5, &lbl, [245, 252, 255, 255], 1);
         canvas.fill_rect(tx, h as i32 - 14, lw, 11, [12, 16, 24, 215]);
         canvas.draw_text(tx + 2, h as i32 - 12, &lbl, [245, 252, 255, 255], 1);
-
-        // Left & right (v)
+    }
+    let mut last_ty = -1000i32;
+    for &(vm, gy) in &major_vs {
+        let lbl = fmt_coord(vm);
+        let lw = (lbl.len() as i32) * 6 + 4;
         let ty = (gy - 5).clamp(16, h as i32 - 26);
+        if ty < last_ty + 3 {
+            continue;
+        }
+        last_ty = ty + 11;
         canvas.fill_rect(3, ty, lw, 11, [12, 16, 24, 215]);
         canvas.draw_text(5, ty + 2, &lbl, [245, 252, 255, 255], 1);
         canvas.fill_rect(w as i32 - lw - 3, ty, lw, 11, [12, 16, 24, 215]);
@@ -1873,51 +2062,156 @@ fn draw_ref_grid(canvas: &mut Canvas) {
     }
 }
 
-/// Draw `--fit-pts` verification markers: green crosshair = picked 2D ref target,
-/// yellow dot = projected 3D landmark, red line = residual error vector.
+/// Draw `--fit-pts` verification markers:
+/// - Fitted landmarks: green crosshair = picked 2D ref target, yellow dot = projected 3D point, red residual tick.
+/// - Verify-only landmarks (`label!`): cyan crosshair = picked 2D target, amber dot = projected 3D point, orange residual tick.
 fn draw_fit_pins(
     canvas: &mut Canvas,
     pins: &[FitLandmarkResidual],
     x_offset: i32,
     pane_w: usize,
     pane_h: usize,
+    crop: [f32; 4],
 ) {
+    let [u0, v0, u1, v1] = crop;
+    let du = (u1 - u0).max(1e-4);
+    let dv = (v1 - v0).max(1e-4);
     for (idx, pin) in pins.iter().enumerate() {
-        let tx = x_offset + (pin.target_uv[0] * pane_w as f32).round() as i32;
-        let ty = (pin.target_uv[1] * pane_h as f32).round() as i32;
-        let px = x_offset + (pin.proj_uv[0] * pane_w as f32).round() as i32;
-        let py = (pin.proj_uv[1] * pane_h as f32).round() as i32;
+        let tu = (pin.target_uv[0] - u0) / du;
+        let tv = (pin.target_uv[1] - v0) / dv;
+        let pu = (pin.proj_uv[0] - u0) / du;
+        let pv = (pin.proj_uv[1] - v0) / dv;
+        if (tu < -0.1 || tu > 1.1 || tv < -0.1 || tv > 1.1)
+            && (pu < -0.1 || pu > 1.1 || pv < -0.1 || pv > 1.1)
+        {
+            continue;
+        }
+        let tx = x_offset + (tu * pane_w as f32).round() as i32;
+        let ty = (tv * pane_h as f32).round() as i32;
+        let px = x_offset + (pu * pane_w as f32).round() as i32;
+        let py = (pv * pane_h as f32).round() as i32;
 
-        // Residual vector line (red-orange)
-        canvas.draw_line(tx, ty, px, py, [255, 65, 45, 235]);
+        let (cross_col, dot_col, vec_col, txt_col) = if pin.verify_only {
+            (
+                [60, 215, 255, 255],
+                [255, 165, 45, 255],
+                [255, 145, 50, 235],
+                [150, 235, 255, 255],
+            )
+        } else {
+            (
+                [45, 255, 110, 255],
+                [255, 235, 50, 255],
+                [255, 65, 45, 235],
+                [160, 255, 185, 255],
+            )
+        };
 
-        // Target 2D crosshair (green with dark outline)
+        canvas.draw_line(tx, ty, px, py, vec_col);
+
         canvas.fill_rect(tx - 6, ty - 1, 13, 3, [10, 14, 18, 200]);
         canvas.fill_rect(tx - 1, ty - 6, 3, 13, [10, 14, 18, 200]);
-        canvas.fill_rect(tx - 5, ty, 11, 1, [45, 255, 110, 255]);
-        canvas.fill_rect(tx, ty - 5, 1, 11, [45, 255, 110, 255]);
+        canvas.fill_rect(tx - 5, ty, 11, 1, cross_col);
+        canvas.fill_rect(tx, ty - 5, 1, 11, cross_col);
 
-        // Projected 3D dot (yellow with dark outline)
         canvas.fill_rect(px - 2, py - 2, 5, 5, [10, 14, 18, 220]);
-        canvas.fill_rect(px - 1, py - 1, 3, 3, [255, 235, 50, 255]);
+        canvas.fill_rect(px - 1, py - 1, 3, 3, dot_col);
 
-        // Short numeric/name tag
         let short = if pin.label.len() <= 10 {
-            pin.label.clone()
+            if pin.verify_only {
+                format!("{}!", pin.label)
+            } else {
+                pin.label.clone()
+            }
         } else {
             format!("{}", idx + 1)
         };
         let lw = (short.len() as i32) * 6 + 4;
         let lx = (tx + 7).clamp(x_offset + 2, x_offset + pane_w as i32 - lw - 2);
         let ly = (ty - 12).clamp(2, pane_h as i32 - 13);
-        canvas.fill_rect(lx, ly, lw, 11, [12, 16, 24, 190]);
-        canvas.draw_text(lx + 2, ly + 2, &short, [160, 255, 185, 255], 1);
+        canvas.fill_rect(lx, ly, lw, 11, [12, 16, 24, 195]);
+        canvas.draw_text(lx + 2, ly + 2, &short, txt_col, 1);
     }
+}
+
+/// Draw `--probe-pts` 3D->2D projection markers (amber-gold crosshair + label).
+fn draw_probe_pins(
+    canvas: &mut Canvas,
+    pins: &[ProbeResult],
+    x_offset: i32,
+    pane_w: usize,
+    pane_h: usize,
+    crop: [f32; 4],
+) {
+    let [u0, v0, u1, v1] = crop;
+    let du = (u1 - u0).max(1e-4);
+    let dv = (v1 - v0).max(1e-4);
+    for (idx, pin) in pins.iter().enumerate() {
+        let Some([u, v]) = pin.uv else {
+            continue;
+        };
+        let pu = (u - u0) / du;
+        let pv = (v - v0) / dv;
+        if pu < -0.05 || pu > 1.05 || pv < -0.05 || pv > 1.05 {
+            continue;
+        }
+        let px = x_offset + (pu * pane_w as f32).round() as i32;
+        let py = (pv * pane_h as f32).round() as i32;
+
+        // Crisp amber-gold crosshair + center dot
+        canvas.fill_rect(px - 6, py - 1, 13, 3, [12, 14, 18, 210]);
+        canvas.fill_rect(px - 1, py - 6, 3, 13, [12, 14, 18, 210]);
+        canvas.fill_rect(px - 5, py, 11, 1, [255, 205, 45, 255]);
+        canvas.fill_rect(px, py - 5, 1, 11, [255, 205, 45, 255]);
+        canvas.fill_rect(px - 1, py - 1, 3, 3, [255, 250, 200, 255]);
+
+        let short = if pin.label.len() <= 12 {
+            pin.label.clone()
+        } else {
+            format!("q{}", idx + 1)
+        };
+        let lw = (short.len() as i32) * 6 + 4;
+        let lx = (px + 7).clamp(x_offset + 2, x_offset + pane_w as i32 - lw - 2);
+        let ly = (py + 5).clamp(2, pane_h as i32 - 13);
+        canvas.fill_rect(lx, ly, lw, 11, [16, 18, 24, 200]);
+        canvas.draw_text(lx + 2, ly + 2, &short, [255, 225, 110, 255], 1);
+    }
+}
+
+/// Project arbitrary 3D probe points through the exact active camera (`opts`) without re-solving.
+pub fn project_probe_points(
+    mesh: &Mesh,
+    points: &[ProbePoint],
+    opts: &RenderOptions,
+) -> Vec<ProbeResult> {
+    let w = opts.width.max(32) as f32;
+    let h = opts.height.max(32) as f32;
+    let cam = solve_auto_camera(mesh, opts);
+    points
+        .iter()
+        .map(|pt| match cam.project(pt.world, w, h) {
+            Some((sx, sy, z)) => ProbeResult {
+                label: pt.label.clone(),
+                world: pt.world,
+                uv: Some([sx / w, sy / h]),
+                px: Some([sx, sy]),
+                depth: Some(z),
+            },
+            None => ProbeResult {
+                label: pt.label.clone(),
+                world: pt.world,
+                uv: None,
+                px: None,
+                depth: None,
+            },
+        })
+        .collect()
 }
 
 /// Solve an orbit camera (`yaw`, `pitch`, `fov`, `target`, `distance`, `offset`) from 3D->2D
 /// landmark correspondences using variable projection (closed-form optimal screen offset) +
 /// global coarse search + multi-start Nelder-Mead simplex refinement.
+/// Landmarks with `verify_only == true` are excluded from the solve and reported as check pins.
 pub fn solve_camera_pnp(
     landmarks: &[FitLandmark],
     width: u32,
@@ -1925,49 +2219,63 @@ pub fn solve_camera_pnp(
     initial: &RenderOptions,
     lock_fov: bool,
 ) -> Result<PnpSolveResult, String> {
-    if landmarks.len() < 3 {
+    let active: Vec<&FitLandmark> = landmarks.iter().filter(|l| !l.verify_only).collect();
+    if active.len() < 3 {
         return Err(format!(
-            "--fit-pts requires at least 3 landmarks (got {}; 5-8 non-coplanar points recommended)",
+            "--fit-pts requires at least 3 active (non-verify) landmarks (got {} active, {} total; 5-8 non-coplanar points recommended)",
+            active.len(),
             landmarks.len()
+        ));
+    }
+    if lock_fov && (initial.fov_deg < FOV_MIN_DEG || initial.fov_deg > FOV_MAX_DEG) {
+        return Err(format!(
+            "--fov {:.2} out of supported range [{:.1}..{:.1}] degrees (use --ortho for orthographic)",
+            initial.fov_deg, FOV_MIN_DEG, FOV_MAX_DEG
         ));
     }
     let w = width.max(32) as f32;
     let h = height.max(32) as f32;
     let aspect = (w / h).max(0.1);
     let ortho = initial.ortho;
-    let free_fov = !lock_fov && !ortho && landmarks.len() >= 4;
-    let fixed_fov = initial.fov_deg.clamp(12.0, 110.0);
+    let free_fov = !lock_fov && !ortho && active.len() >= 4;
+    let fixed_fov = initial.fov_deg.clamp(FOV_MIN_DEG, FOV_MAX_DEG);
 
     let target = initial.target.unwrap_or_else(|| {
-        let sum = landmarks.iter().fold(Vec3::ZERO, |a, l| a + l.world);
-        sum * (1.0 / landmarks.len() as f32)
+        let sum = active.iter().fold(Vec3::ZERO, |a, l| a + l.world);
+        sum * (1.0 / active.len() as f32)
     });
-    let rel_pts: Vec<Vec3> = landmarks.iter().map(|l| l.world - target).collect();
+    let rel_pts: Vec<Vec3> = active.iter().map(|l| l.world - target).collect();
     let spread = rel_pts
         .iter()
         .map(|v| v.len())
         .fold(0.0f32, f32::max)
         .max(0.1);
+    let min_dist = spread * 0.65;
+    let max_dist = spread * 250.0;
 
-    let targets_ndc: Vec<(f32, f32)> = landmarks
+    let targets_ndc: Vec<(f32, f32)> = active
         .iter()
         .map(|l| (l.uv[0] * 2.0 - 1.0, 1.0 - l.uv[1] * 2.0))
         .collect();
-    let mean_tx = targets_ndc.iter().map(|t| t.0).sum::<f32>() / landmarks.len() as f32;
-    let mean_ty = targets_ndc.iter().map(|t| t.1).sum::<f32>() / landmarks.len() as f32;
+    let mean_tx = targets_ndc.iter().map(|t| t.0).sum::<f32>() / active.len() as f32;
+    let mean_ty = targets_ndc.iter().map(|t| t.1).sum::<f32>() / active.len() as f32;
     let std_2d = (targets_ndc
         .iter()
         .map(|t| (t.0 - mean_tx).powi(2) + (t.1 - mean_ty).powi(2))
         .sum::<f32>()
-        / landmarks.len() as f32)
+        / active.len() as f32)
         .sqrt()
         .max(0.05);
 
-    // Evaluate reprojection loss + closed-form optimal `(offset_x, offset_y)` for `(yaw, pitch, dist, fov)`
-    let eval_pose = |yaw_deg: f32, pitch_deg: f32, dist: f32, fov_deg: f32| -> (f32, [f32; 2]) {
+    // Evaluate pure reprojection MSE (px^2), optionally regularized loss, and closed-form optimal `(ox, oy)`
+    let eval_pose_raw = |yaw_deg: f32, pitch_deg: f32, dist: f32, fov_deg: f32, apply_fov_bounds: bool| -> (f32, f32, [f32; 2]) {
         let pitch_c = pitch_deg.clamp(-85.0, 85.0);
-        let fov_c = fov_deg.clamp(15.0, 78.0);
-        let d = dist.clamp(spread * 0.65, spread * 80.0);
+        let fov_c = if apply_fov_bounds {
+            fov_deg.clamp(PNP_FREE_FOV_MIN, PNP_FREE_FOV_MAX)
+        } else {
+            fov_deg.clamp(FOV_MIN_DEG, FOV_MAX_DEG)
+        };
+        let d = dist.clamp(min_dist, max_dist);
         let (right, up, forward) = build_camera_basis(yaw_deg, pitch_c);
         let tan_y = (fov_c.to_radians() * 0.5).tan();
         let tan_x = tan_y * aspect;
@@ -1995,7 +2303,8 @@ pub fn solve_camera_pnp(
             } else {
                 let z = rz + d;
                 if z <= 0.05 {
-                    return (1e12 + (0.05 - z) * 1e9, [0.0, 0.0]);
+                    let pen = 1e12 + (0.05 - z) * 1e9;
+                    return (pen, pen, [0.0, 0.0]);
                 }
                 (rx / (z * tan_x), ry / (z * tan_y), d / z)
             };
@@ -2022,9 +2331,10 @@ pub fn solve_camera_pnp(
             let dy = (py + s * oy - ty) * hh;
             err_sq_sum += dx * dx + dy * dy;
         }
-        // Very gentle FOV regularizer only when FOV is free, preventing extreme drift on near-planar points
-        let reg = if free_fov {
-            0.002 * (fov_c - 32.0).powi(2)
+        let mse = err_sq_sum / n as f32;
+        // Tiny regularizer only when FOV is free so genuine telephoto/wide signals dominate cleanly
+        let reg = if apply_fov_bounds {
+            0.0004 * (fov_c - 30.0).powi(2)
         } else {
             0.0
         };
@@ -2032,17 +2342,26 @@ pub fn solve_camera_pnp(
             (pitch_deg - pitch_c).powi(2) * 100.0
         } else {
             0.0
-        } + if free_fov && fov_deg != fov_c {
+        } + if apply_fov_bounds && fov_deg != fov_c {
             (fov_deg - fov_c).powi(2) * 100.0
         } else {
             0.0
+        } + if dist != d {
+            (dist.ln() - d.ln()).powi(2) * 1000.0
+        } else {
+            0.0
         };
-        (err_sq_sum / n as f32 + reg + penalty, [ox, oy])
+        (mse + reg + penalty, mse, [ox, oy])
     };
 
     // 1. Global coarse grid search over yaw x pitch (analytically estimating distance per angle)
     let mut seeds: Vec<(f32, [f32; 4])> = Vec::new();
-    let tan_y0 = (fixed_fov.to_radians() * 0.5).tan();
+    let seed_fov = if free_fov {
+        fixed_fov.clamp(PNP_FREE_FOV_MIN, PNP_FREE_FOV_MAX)
+    } else {
+        fixed_fov
+    };
+    let tan_y0 = (seed_fov.to_radians() * 0.5).tan();
     let tan_x0 = tan_y0 * aspect;
     for yi in 0..24 {
         let yaw = -180.0 + yi as f32 * 15.0;
@@ -2056,36 +2375,37 @@ pub fn solve_camera_pnp(
                 / rel_pts.len() as f32)
                 .sqrt()
                 .max(0.05);
-            let d_est = (std_3d / std_2d).clamp(spread * 1.15, spread * 40.0);
-            let (loss, _) = eval_pose(yaw, pitch, d_est, fixed_fov);
-            seeds.push((loss, [yaw, pitch, d_est.ln(), fixed_fov]));
+            let d_est = (std_3d / std_2d).clamp(spread * 1.15, max_dist * 0.9);
+            let (loss, _, _) = eval_pose_raw(yaw, pitch, d_est, seed_fov, free_fov);
+            seeds.push((loss, [yaw, pitch, d_est.ln(), seed_fov]));
         }
     }
     // Also seed from the user's current camera options
     {
-        let d_init = initial.distance.unwrap_or(spread * 3.5).max(spread * 1.1);
-        let (loss, _) = eval_pose(initial.yaw_deg, initial.pitch_deg, d_init, fixed_fov);
-        seeds.push((loss, [initial.yaw_deg, initial.pitch_deg, d_init.ln(), fixed_fov]));
+        let d_init = initial
+            .distance
+            .unwrap_or((spread / tan_y0).clamp(spread * 1.5, max_dist * 0.5))
+            .clamp(min_dist, max_dist);
+        let (loss, _, _) = eval_pose_raw(initial.yaw_deg, initial.pitch_deg, d_init, seed_fov, free_fov);
+        seeds.push((loss, [initial.yaw_deg, initial.pitch_deg, d_init.ln(), seed_fov]));
     }
     seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // Nelder-Mead simplex optimizer over 3D `(yaw, pitch, log_d)` or 4D `(+ fov)`
-    let dim = if free_fov { 4usize } else { 3usize };
-    let eval_vec = |v: &[f32; 4]| -> f32 {
-        let fov = if free_fov { v[3] } else { fixed_fov };
-        eval_pose(v[0], v[1], v[2].exp(), fov).0
-    };
-
-    let run_nm = |start: [f32; 4], step: [f32; 4], iters: usize| -> (f32, [f32; 4]) {
+    // Nelder-Mead simplex optimizer helper parameterized by dimension (3D locked-FOV or 4D free-FOV)
+    let run_nm_fn = |dim: usize,
+                     start: [f32; 4],
+                     step: [f32; 4],
+                     iters: usize,
+                     eval_fn: &dyn Fn(&[f32; 4]) -> f32|
+     -> (f32, [f32; 4]) {
         let m = dim + 1;
         let mut simp = vec![start; m];
         for k in 0..dim {
             simp[k + 1][k] += step[k];
         }
-        let mut fvals: Vec<f32> = simp.iter().map(|p| eval_vec(p)).collect();
+        let mut fvals: Vec<f32> = simp.iter().map(eval_fn).collect();
 
         for _ in 0..iters {
-            // Sort vertices by ascending loss
             let mut order: Vec<usize> = (0..m).collect();
             order.sort_by(|&a, &b| fvals[a].total_cmp(&fvals[b]));
             let best = order[0];
@@ -2106,7 +2426,6 @@ pub fn solve_camera_pnp(
                 centroid[k] /= dim as f32;
             }
 
-            // Reflection
             let mut xr = [0.0f32; 4];
             for k in 0..4 {
                 xr[k] = if k < dim {
@@ -2115,14 +2434,13 @@ pub fn solve_camera_pnp(
                     start[k]
                 };
             }
-            let fr = eval_vec(&xr);
+            let fr = eval_fn(&xr);
             if fr < fvals[second_worst] && fr >= fvals[best] {
                 simp[worst] = xr;
                 fvals[worst] = fr;
                 continue;
             }
             if fr < fvals[best] {
-                // Expansion
                 let mut xe = [0.0f32; 4];
                 for k in 0..4 {
                     xe[k] = if k < dim {
@@ -2131,7 +2449,7 @@ pub fn solve_camera_pnp(
                         start[k]
                     };
                 }
-                let fe = eval_vec(&xe);
+                let fe = eval_fn(&xe);
                 if fe < fr {
                     simp[worst] = xe;
                     fvals[worst] = fe;
@@ -2141,7 +2459,6 @@ pub fn solve_camera_pnp(
                 }
                 continue;
             }
-            // Contraction
             let mut xc = [0.0f32; 4];
             for k in 0..4 {
                 xc[k] = if k < dim {
@@ -2150,19 +2467,18 @@ pub fn solve_camera_pnp(
                     start[k]
                 };
             }
-            let fc = eval_vec(&xc);
+            let fc = eval_fn(&xc);
             if fc < fvals[worst] {
                 simp[worst] = xc;
                 fvals[worst] = fc;
                 continue;
             }
-            // Shrink toward best
             let xb = simp[best];
             for &idx in &order[1..] {
                 for k in 0..dim {
                     simp[idx][k] = xb[k] + 0.5 * (simp[idx][k] - xb[k]);
                 }
-                fvals[idx] = eval_vec(&simp[idx]);
+                fvals[idx] = eval_fn(&simp[idx]);
             }
         }
         let mut best_i = 0;
@@ -2172,6 +2488,12 @@ pub fn solve_camera_pnp(
             }
         }
         (fvals[best_i], simp[best_i])
+    };
+
+    let dim = if free_fov { 4usize } else { 3usize };
+    let eval_main = |v: &[f32; 4]| -> f32 {
+        let fov = if free_fov { v[3] } else { fixed_fov };
+        eval_pose_raw(v[0], v[1], v[2].exp(), fov, free_fov).0
     };
 
     // Multi-start polish from top 6 diverse seeds
@@ -2187,8 +2509,8 @@ pub fn solve_camera_pnp(
             continue;
         }
         tried.push(cand);
-        let (_, p1) = run_nm(cand, [10.0, 8.0, 0.25, 8.0], 260);
-        let (l2, p2) = run_nm(p1, [2.0, 1.5, 0.06, 2.5], 200);
+        let (_, p1) = run_nm_fn(dim, cand, [10.0, 8.0, 0.25, 8.0], 260, &eval_main);
+        let (l2, p2) = run_nm_fn(dim, p1, [2.0, 1.5, 0.06, 2.5], 200, &eval_main);
         if l2 < best_loss {
             best_loss = l2;
             best_params = p2;
@@ -2197,21 +2519,20 @@ pub fn solve_camera_pnp(
             break;
         }
     }
-    // Final micro-polish
-    let (_, best_params) = run_nm(best_params, [0.4, 0.3, 0.015, 0.6], 160);
+    let (_, best_params) = run_nm_fn(dim, best_params, [0.4, 0.3, 0.015, 0.6], 160, &eval_main);
 
     let mut yaw_deg = (best_params[0] + 180.0).rem_euclid(360.0) - 180.0;
     if yaw_deg <= -180.0 {
         yaw_deg += 360.0;
     }
     let pitch_deg = best_params[1].clamp(-85.0, 85.0);
-    let distance = best_params[2].exp().clamp(spread * 0.65, spread * 80.0);
+    let distance = best_params[2].exp().clamp(min_dist, max_dist);
     let fov_deg = if free_fov {
-        best_params[3].clamp(15.0, 78.0)
+        best_params[3].clamp(PNP_FREE_FOV_MIN, PNP_FREE_FOV_MAX)
     } else {
         fixed_fov
     };
-    let (_, offset) = eval_pose(yaw_deg, pitch_deg, distance, fov_deg);
+    let (_, _, offset) = eval_pose_raw(yaw_deg, pitch_deg, distance, fov_deg, free_fov);
 
     // Build exact Camera matching `solve_auto_camera` to verify exact projections & residuals
     let mut verify_opts = initial.clone();
@@ -2229,6 +2550,8 @@ pub fn solve_camera_pnp(
     let mut residuals = Vec::with_capacity(landmarks.len());
     let mut sum_sq = 0.0f32;
     let mut max_err = 0.0f32;
+    let mut v_sum_sq = 0.0f32;
+    let mut v_count = 0usize;
     for l in landmarks {
         let proj_uv = if let Some((sx, sy, _)) = cam.project(l.world, w, h) {
             [sx / w, sy / h]
@@ -2238,9 +2561,14 @@ pub fn solve_camera_pnp(
         let dx = (proj_uv[0] - l.uv[0]) * w;
         let dy = (proj_uv[1] - l.uv[1]) * h;
         let err_px = (dx * dx + dy * dy).sqrt();
-        sum_sq += err_px * err_px;
-        if err_px > max_err {
-            max_err = err_px;
+        if l.verify_only {
+            v_sum_sq += err_px * err_px;
+            v_count += 1;
+        } else {
+            sum_sq += err_px * err_px;
+            if err_px > max_err {
+                max_err = err_px;
+            }
         }
         residuals.push(FitLandmarkResidual {
             label: l.label.clone(),
@@ -2248,19 +2576,81 @@ pub fn solve_camera_pnp(
             target_uv: l.uv,
             proj_uv,
             err_px,
+            verify_only: l.verify_only,
         });
     }
-    let rmse_px = (sum_sq / landmarks.len() as f32).sqrt();
+    let rmse_px = (sum_sq / active.len() as f32).sqrt();
+    let verify_rmse_px = if v_count > 0 {
+        Some((v_sum_sq / v_count as f32).sqrt())
+    } else {
+        None
+    };
+
+    // Bound & conditioning diagnostics for free-FOV solves
+    let mut warnings: Vec<String> = Vec::new();
+    if free_fov {
+        if (fov_deg - PNP_FREE_FOV_MIN).abs() < 0.15 {
+            warnings.push(format!(
+                "fov hit lower bound ({PNP_FREE_FOV_MIN:.1} deg) — near-orthographic / telephoto; consider --ortho or locking --fov"
+            ));
+        } else if (fov_deg - PNP_FREE_FOV_MAX).abs() < 0.15 {
+            warnings.push(format!(
+                "fov hit upper bound ({PNP_FREE_FOV_MAX:.1} deg) — check landmark accuracy or lock --fov"
+            ));
+        }
+
+        // Sensitivity test: re-solve (yaw, pitch, dist, offset) at fov ± 3 deg to detect fov/distance trade-off degeneracy
+        let tan_best = (fov_deg.to_radians() * 0.5).tan();
+        let probe_fov_rmse = |test_fov: f32| -> f32 {
+            let tan_t = (test_fov.to_radians() * 0.5).tan();
+            let d_scaled = (distance * tan_best / tan_t).clamp(min_dist, max_dist);
+            let eval_fixed = |v: &[f32; 4]| -> f32 {
+                eval_pose_raw(v[0], v[1], v[2].exp(), test_fov, false).1
+            };
+            let (_, p_opt) = run_nm_fn(
+                3,
+                [yaw_deg, pitch_deg, d_scaled.ln(), test_fov],
+                [1.5, 1.0, 0.08, 0.0],
+                120,
+                &eval_fixed,
+            );
+            eval_pose_raw(p_opt[0], p_opt[1], p_opt[2].exp(), test_fov, false)
+                .1
+                .max(0.0)
+                .sqrt()
+        };
+        let f_lo = (fov_deg - 3.0).max(PNP_FREE_FOV_MIN);
+        let f_hi = (fov_deg + 3.0).min(PNP_FREE_FOV_MAX);
+        let mut worst_flat = f32::INFINITY;
+        let mut lo_rmse = rmse_px;
+        let mut hi_rmse = rmse_px;
+        if (fov_deg - f_lo) >= 1.0 {
+            lo_rmse = probe_fov_rmse(f_lo);
+            worst_flat = worst_flat.min((lo_rmse - rmse_px).max(0.0));
+        }
+        if (f_hi - fov_deg) >= 1.0 {
+            hi_rmse = probe_fov_rmse(f_hi);
+            worst_flat = worst_flat.min((hi_rmse - rmse_px).max(0.0));
+        }
+        if worst_flat.is_finite() && worst_flat < 0.8 {
+            warnings.push(format!(
+                "fov/distance weakly constrained (delta_rmse={worst_flat:.2}px over +/-3 deg; rmse@{f_lo:.1}deg={lo_rmse:.2}px, rmse@{f_hi:.1}deg={hi_rmse:.2}px) — add wider-depth landmarks or lock --fov"
+            ));
+        }
+    }
 
     Ok(PnpSolveResult {
         yaw_deg,
         pitch_deg,
         fov_deg,
+        fov_locked: !free_fov,
         target,
         distance,
         offset,
         rmse_px,
         max_err_px: max_err,
+        verify_rmse_px,
+        warnings,
         residuals,
     })
 }
@@ -2773,6 +3163,7 @@ mod tests {
                     label: lbl.to_string(),
                     world: p,
                     uv: [sx / 960.0, sy / 720.0],
+                    verify_only: false,
                 }
             })
             .collect();
@@ -2791,5 +3182,77 @@ mod tests {
         assert!((res.yaw_deg - gt.yaw_deg).abs() < 0.4, "yaw mismatch: {}", res.yaw_deg);
         assert!((res.pitch_deg - gt.pitch_deg).abs() < 0.4, "pitch mismatch: {}", res.pitch_deg);
         assert!((res.fov_deg - gt.fov_deg).abs() < 1.0, "fov mismatch: {}", res.fov_deg);
+    }
+
+    #[test]
+    fn pnp_locked_narrow_telephoto_fov_and_verify_only_pins_and_probes() {
+        let gt = RenderOptions {
+            width: 960,
+            height: 720,
+            yaw_deg: 38.0,
+            pitch_deg: 9.5,
+            fov_deg: 7.5,
+            target: Some(Vec3::new(0.0, 1.2, 0.0)),
+            distance: Some(42.0),
+            offset: [-0.05, 0.03],
+            ..RenderOptions::default()
+        };
+        let empty = Mesh::new();
+        let cam = solve_auto_camera(&empty, &gt);
+        let pts = [
+            ("nose", Vec3::new(0.0, 1.1, 2.3)),
+            ("tail_l", Vec3::new(-0.9, 2.9, -2.5)),
+            ("tail_r", Vec3::new(0.9, 2.9, -2.5)),
+            ("wing_r", Vec3::new(3.1, 1.2, -1.6)),
+            ("skid_f", Vec3::new(0.9, 0.05, 1.1)),
+            ("skid_r", Vec3::new(0.9, 0.05, -1.5)),
+        ];
+        let mut landmarks: Vec<FitLandmark> = pts
+            .iter()
+            .map(|&(lbl, p)| {
+                let (sx, sy, _) = cam.project(p, 960.0, 720.0).unwrap();
+                FitLandmark {
+                    label: lbl.to_string(),
+                    world: p,
+                    uv: [sx / 960.0, sy / 720.0],
+                    verify_only: false,
+                }
+            })
+            .collect();
+        // Add a deliberate huge outlier marked `verify_only: true` — must NOT corrupt the solve!
+        landmarks.push(FitLandmark {
+            label: "bad_wing".to_string(),
+            world: Vec3::new(-3.1, 1.2, -1.6),
+            uv: [0.90, 0.90],
+            verify_only: true,
+        });
+
+        let init = RenderOptions {
+            width: 960,
+            height: 720,
+            fov_deg: 7.5,
+            ..RenderOptions::default()
+        };
+        let res = solve_camera_pnp(&landmarks, 960, 720, &init, true).unwrap();
+        assert!(res.fov_locked);
+        assert!((res.fov_deg - 7.5).abs() < 1e-4, "locked fov altered: {}", res.fov_deg);
+        assert!(res.rmse_px < 0.3, "expected <0.3px RMSE at locked fov=7.5, got {:.3}px", res.rmse_px);
+        assert!(res.verify_rmse_px.unwrap_or(0.0) > 100.0, "verify outlier should have large residual");
+
+        // Free telephoto solve should also reach ~7.5 deg without hitting the old 15-deg clamp
+        let res_free = solve_camera_pnp(&landmarks, 960, 720, &RenderOptions { width: 960, height: 720, ..Default::default() }, false).unwrap();
+        assert!(res_free.fov_deg < 12.0, "expected telephoto fov < 12 deg, got {:.2}", res_free.fov_deg);
+        assert!(res_free.rmse_px < 0.5, "free telephoto rmse too high: {:.3}", res_free.rmse_px);
+
+        // Verify project_probe_points matches exact ground-truth projection
+        let probes = vec![ProbePoint { label: "nose".to_string(), world: pts[0].1 }];
+        let probe_res = project_probe_points(&empty, &probes, &gt);
+        let got_uv = probe_res[0].uv.unwrap();
+        assert!((got_uv[0] - landmarks[0].uv[0]).abs() < 1e-4);
+        assert!((got_uv[1] - landmarks[0].uv[1]).abs() < 1e-4);
+
+        // Invalid locked FOV must return a clear error
+        let bad_fov = RenderOptions { width: 960, height: 720, fov_deg: 1.0, ..Default::default() };
+        assert!(solve_camera_pnp(&landmarks, 960, 720, &bad_fov, true).is_err());
     }
 }
