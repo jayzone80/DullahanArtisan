@@ -1959,3 +1959,35 @@ fn showcase_lattice_stone_bridge_and_ref_scifi_dropship_compile_and_render() {
     );
     assert!(inspect_and_verify_png(&ship_sil).is_ok());
 }
+
+#[test]
+fn sfx_loop_groups_place_their_children_in_every_cycle() {
+    // A loop renders 2 pre-warmed cycles and keeps the second; children of a `grp` must sound there
+    // at their own times (they used to render in the first cycle only, leaving the loop silent but
+    // for the group's reverb tail).
+    let energy = |buf: &dullahan_artisan::sfx::wav::AudioBuffer, t0: f64, t1: f64| {
+        let sr = buf.sample_rate as f64;
+        let (a, b) = ((t0 * sr) as usize, (t1 * sr) as usize);
+        (a..b).map(|i| buf.left[i].abs()).fold(0.0, f64::max)
+    };
+    let cases = [
+        ("sct", "grp | rev .3 .2\n  sct blip n=1 win=2.0..2.01 seed=3\nend"),
+        ("seq", "grp\n  seq blip \"-:4 C5:.5 -:3.5\"\nend"),
+        ("pat", "grp\n  pat blip \"....X...\" step=1\nend"),
+        ("grp dur=", "grp t=2.0 dur=.5\n  ref blip\nend"),
+        ("nested", "grp\n  grp | flt lp 8000\n    sct blip n=1 win=2.0..2.01 seed=3\n  end\nend"),
+    ];
+    for (name, body) in cases {
+        let src = format!(
+            "sfx t bpm=120 bars=2 bpb=4 sr=22050 ch=2 loop=1 xfade=.05 norm=-1 seed=1\n\
+             def blip\n  osc sin 880 dur=.1 env=.005,.05,.5,.04\nend\n{body}\n"
+        );
+        let doc = parse_sound_doc(&src, "t", Path::new("."), None).unwrap();
+        let buf = render_sound(&doc, 0, None).unwrap();
+        let at = energy(&buf, 1.98, 2.2);
+        let before = energy(&buf, 0.3, 1.8);
+        let after = energy(&buf, 2.8, 3.9);
+        assert!(at > 0.2, "{name}: no blip at 2 s ({at})");
+        assert!(before < 0.05 && after < 0.05, "{name}: sound off its time ({before}, {after})");
+    }
+}

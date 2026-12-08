@@ -141,6 +141,8 @@ fn render_layer_into(
     base_offset_sec: f64,
     parent_dur: f64,
     cycle_sec: f64,
+    // Loop cycles this layer must repeat over: the doc's at the top level and through groups
+    // without their own `dur=`; 1 inside voices and one-shot groups.
     cycles: usize,
     depth: usize,
 ) -> Result<(), String> {
@@ -150,14 +152,15 @@ fn render_layer_into(
 
     let c = &layer.common;
     match &layer.kind {
-        // Continuous/leaf generators: when depth == 0 and looping, span the full pre-warmed buffer if no explicit dur
+        // Continuous/leaf generators: when looping (at the top or in a group without `dur=`), span the full
+        // pre-warmed buffer if no explicit dur; with one, repeat each cycle
         LayerKind::Osc { .. }
         | LayerKind::Supersaw { .. }
         | LayerKind::Fm { .. }
         | LayerKind::Modal { .. }
         | LayerKind::Pluck { .. }
         | LayerKind::Noise { .. } => {
-            let is_repeating_oneshot = depth == 0 && cycles > 1 && c.duration.is_some();
+            let is_repeating_oneshot = cycles > 1 && c.duration.is_some();
             let rep_count = if is_repeating_oneshot { cycles + 1 } else { 1 };
             for cyc in 0..rep_count {
                 let start_sec = base_offset_sec + c.start_sec + cyc as f64 * cycle_sec;
@@ -181,29 +184,38 @@ fn render_layer_into(
             }
         }
         LayerKind::Group { children } => {
+            // In a loop (`cycles > 1`) a group must sound in every pre-warmed cycle, like a top-level
+            // layer: one with its own `dur=` is a one-shot and repeats as a whole each cycle; one
+            // without spans the buffer and passes the cycles on to its children, so its `seq`/`pat`/
+            // `sct`/`ref`/one-shot children repeat while its FX run on across the seam.
+            let own_dur = c.duration.is_some();
+            let (rep_count, child_cycles) = if cycles > 1 && own_dur { (cycles + 1, 1) } else { (1, cycles) };
             let dur = c.duration.unwrap_or(parent_dur);
-            let tail = if depth > 0 { max_fx_tail(&c.fx, ctx.bpm) } else { 0.0 };
+            let tail = if depth > 0 || rep_count > 1 { max_fx_tail(&c.fx, ctx.bpm) } else { 0.0 };
             let local_n = ((dur + tail) * ctx.sr).round().max(1.0) as usize;
-            let mut local = AudioBuffer::new(dest.sample_rate, dest.channels, local_n);
-            for (ci, child) in children.iter().enumerate() {
-                let cctx = RenderCtx {
-                    seed: ctx.seed.wrapping_add((ci as u64 + 1) * 4099),
-                    ..ctx
-                };
-                render_layer_into(&mut local, doc, child, cctx, 0.0, dur, cycle_sec, 1, depth + 1)?;
+            for cyc in 0..rep_count {
+                let mut local = AudioBuffer::new(dest.sample_rate, dest.channels, local_n);
+                for (ci, child) in children.iter().enumerate() {
+                    let cctx = RenderCtx {
+                        seed: ctx.seed.wrapping_add((ci as u64 + 1) * 4099),
+                        ..ctx
+                    };
+                    render_layer_into(&mut local, doc, child, cctx, 0.0, dur, cycle_sec, child_cycles, depth + 1)?;
+                }
+                if !c.fx.is_empty() {
+                    apply_fx_chain(&mut local, &c.fx, ctx.bpm, ctx.cutoff_jitter);
+                }
+                let start_sec = base_offset_sec + c.start_sec + cyc as f64 * cycle_sec;
+                let off_s = (start_sec.max(0.0) * ctx.sr).round() as usize;
+                dest.add_scaled(&local, c.gain, c.pan, off_s);
             }
-            if !c.fx.is_empty() {
-                apply_fx_chain(&mut local, &c.fx, ctx.bpm, ctx.cutoff_jitter);
-            }
-            let off_s = ((base_offset_sec + c.start_sec).max(0.0) * ctx.sr).round() as usize;
-            dest.add_scaled(&local, c.gain, c.pan, off_s);
         }
         LayerKind::Ref {
             voice,
             freq_override,
             semitones,
         } => {
-            let rep_count = if depth == 0 && cycles > 1 { cycles + 1 } else { 1 };
+            let rep_count = if cycles > 1 { cycles + 1 } else { 1 };
             for cyc in 0..rep_count {
                 let start_sec = base_offset_sec + c.start_sec + cyc as f64 * cycle_sec;
                 let dur = c.duration.unwrap_or_else(|| estimate_voice_dur(doc, voice).unwrap_or(0.35));
@@ -236,7 +248,7 @@ fn render_layer_into(
             let beat_sec = 60.0 / ctx.bpm.max(20.0);
             let step_sec = step_beats * beat_sec;
             let chars: Vec<char> = steps.chars().filter(|ch| !ch.is_whitespace() && *ch != '|').collect();
-            let rep_cycles = if depth == 0 && cycles > 1 { cycles + 1 } else { 1 };
+            let rep_cycles = if cycles > 1 { cycles + 1 } else { 1 };
 
             for cyc in 0..rep_cycles {
                 let cyc_off = base_offset_sec + c.start_sec + cyc as f64 * cycle_sec;
@@ -283,7 +295,7 @@ fn render_layer_into(
             let mut track = AudioBuffer::new(dest.sample_rate, dest.channels, dest.len());
             let beat_sec = 60.0 / ctx.bpm.max(20.0);
             let tr_ratio = semitones_to_ratio(*transpose);
-            let rep_cycles = if depth == 0 && cycles > 1 { cycles + 1 } else { 1 };
+            let rep_cycles = if cycles > 1 { cycles + 1 } else { 1 };
 
             for cyc in 0..rep_cycles {
                 let mut cur_t = base_offset_sec + c.start_sec + cyc as f64 * cycle_sec;
@@ -371,7 +383,7 @@ fn render_layer_into(
                 ));
             }
 
-            let rep_cycles = if depth == 0 && cycles > 1 { cycles + 1 } else { 1 };
+            let rep_cycles = if cycles > 1 { cycles + 1 } else { 1 };
             for cyc in 0..rep_cycles {
                 let cyc_off = base_offset_sec + cyc as f64 * cycle_sec;
                 for &(t, semi, g, pan, eseed) in &events {
