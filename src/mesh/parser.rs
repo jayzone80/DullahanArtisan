@@ -378,6 +378,55 @@ fn load_mdl_kit_recursive(
     Ok(())
 }
 
+fn collect_node_rest_translations(nodes: &[ChildNodeMesh], out: &mut HashMap<String, Vec3>) {
+    for n in nodes {
+        out.entry(n.name.clone()).or_insert(n.translation);
+        for s in &n.sockets {
+            out.entry(s.name.clone()).or_insert(s.position);
+        }
+        collect_node_rest_translations(&n.children, out);
+    }
+}
+
+fn resolve_anim_delta_keys(mesh: &mut Mesh, model_name: &str) -> Result<(), String> {
+    let has_deltas = mesh
+        .actions
+        .iter()
+        .any(|a| a.keyframes.iter().any(|k| k.pos_is_delta));
+    if !has_deltas {
+        return Ok(());
+    }
+
+    let mut rest_map: HashMap<String, Vec3> = HashMap::new();
+    rest_map.insert("root".to_string(), Vec3::ZERO);
+    rest_map.insert(model_name.to_string(), Vec3::ZERO);
+    for b in &mesh.bones {
+        rest_map.insert(b.name.clone(), b.rest_local_translation(&mesh.bones));
+    }
+    collect_node_rest_translations(&mesh.nodes, &mut rest_map);
+    for s in &mesh.sockets {
+        rest_map.entry(s.name.clone()).or_insert(s.position);
+    }
+
+    for action in &mut mesh.actions {
+        for kf in &mut action.keyframes {
+            if kf.pos_is_delta {
+                let Some(&rest) = rest_map.get(&kf.target) else {
+                    return Err(format!(
+                        "anim '{}' key dp= references unknown node/bone '{}' (define it with `node`, `socket`, or `skel`)",
+                        action.name, kf.target
+                    ));
+                };
+                if let Some(delta) = kf.pos {
+                    kf.pos = Some(rest + delta);
+                }
+                kf.pos_is_delta = false;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn compile_model_with_dir(
     text: &str,
     name: &str,
@@ -805,6 +854,10 @@ pub fn compile_model_with_dir(
         mesh.sockets = skel_sockets;
     }
 
+    // Resolve `key ... dp=` relative position deltas against final rest local translations
+    // of bones, child nodes (recursively), sockets, and root (handles forward-declared `anim` too).
+    resolve_anim_delta_keys(&mut mesh, name)?;
+
     // Evaluate `morph <name> [w=0] ... end` blend shapes against the compiled root mesh!
     for (hdr, mbody) in &morph_blocks {
         let lineno = hdr.lineno;
@@ -1193,6 +1246,7 @@ impl<'a> EvalCtx<'a> {
                             .unwrap_or(&al.tokens[2])
                             .to_string();
                         let mut pos = None;
+                        let mut pos_is_delta = false;
                         let mut rot_deg = None;
                         let mut scale = None;
                         let mut interp = InterpMode::Linear;
@@ -1201,15 +1255,11 @@ impl<'a> EvalCtx<'a> {
                                 match k.to_ascii_lowercase().as_str() {
                                     "p" | "pos" | "t" => {
                                         pos = Some(self.parse_vec3(v, al.lineno)?);
+                                        pos_is_delta = false;
                                     }
                                     "dp" | "dpos" | "dt" => {
-                                        let delta = self.parse_vec3(v, al.lineno)?;
-                                        let rest = self
-                                            .bone_map
-                                            .get(&target)
-                                            .map(|&bi| self.bones[bi as usize].rest_local_translation(self.bones))
-                                            .unwrap_or(Vec3::ZERO);
-                                        pos = Some(rest + delta);
+                                        pos = Some(self.parse_vec3(v, al.lineno)?);
+                                        pos_is_delta = true;
                                     }
                                     "r" | "rot" => {
                                         rot_deg = Some(self.parse_vec3(v, al.lineno)?);
@@ -1238,6 +1288,7 @@ impl<'a> EvalCtx<'a> {
                             time,
                             target,
                             pos,
+                            pos_is_delta,
                             rot_deg,
                             scale,
                             interp,

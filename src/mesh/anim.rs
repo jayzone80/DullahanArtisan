@@ -36,6 +36,7 @@ pub struct AnimKeyframe {
     pub time: f32,
     pub target: String,
     pub pos: Option<Vec3>,
+    pub pos_is_delta: bool,
     pub rot_deg: Option<Vec3>,
     pub scale: Option<Vec3>,
     pub interp: InterpMode,

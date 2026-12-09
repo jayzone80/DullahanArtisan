@@ -1991,3 +1991,72 @@ fn sfx_loop_groups_place_their_children_in_every_cycle() {
         assert!(before < 0.05 && after < 0.05, "{name}: sound off its time ({before}, {after})");
     }
 }
+
+#[test]
+fn anim_dp_key_uses_node_rest_translation() {
+    use dullahan_artisan::common::math::Vec3;
+    use dullahan_artisan::mesh::anim::evaluate_pose;
+    use dullahan_artisan::mesh::gltf::export_glb;
+
+    let pal = Palette::parse("grid 2x1@16\ngrey #a0a5a9 .5 0 -\n").unwrap();
+
+    // Issue #3 repro + nested node + forward-declared anim before node
+    let src = r#"
+anim drift dur=1
+  key 0 part  dp=0,0,0
+  key 1 part  dp=0,1,0
+  key 0 inner dp=0,0,0
+  key 1 inner dp=0,0.5,0
+end
+node part 2,1,0
+  box grey 0,0,0 .5,.5,.5
+  node inner 0,3,0
+    box grey 0,0,0 .2,.2,.2
+  end
+end
+"#;
+    let parsed = compile_model(src, "repro", &pal).unwrap();
+    let action = &parsed.mesh.actions[0];
+
+    // Check resolved keyframes directly
+    let part_k0 = action.keyframes.iter().find(|k| k.target == "part" && k.time == 0.0).unwrap();
+    let part_k1 = action.keyframes.iter().find(|k| k.target == "part" && k.time == 1.0).unwrap();
+    assert!((part_k0.pos.unwrap() - Vec3::new(2.0, 1.0, 0.0)).len() < 1e-5);
+    assert!((part_k1.pos.unwrap() - Vec3::new(2.0, 2.0, 0.0)).len() < 1e-5);
+
+    let inner_k1 = action.keyframes.iter().find(|k| k.target == "inner" && k.time == 1.0).unwrap();
+    assert!((inner_k1.pos.unwrap() - Vec3::new(0.0, 3.5, 0.0)).len() < 1e-5);
+
+    // Check evaluate_pose world pivots (used by --anim-sheet / --paths)
+    let (_, pivots0) = evaluate_pose(&parsed.mesh, action, 0.0);
+    let (_, pivots1) = evaluate_pose(&parsed.mesh, action, 1.0);
+    assert!((pivots0["part"] - Vec3::new(2.0, 1.0, 0.0)).len() < 1e-4);
+    assert!((pivots1["part"] - Vec3::new(2.0, 2.0, 0.0)).len() < 1e-4);
+    assert!((pivots1["inner"] - Vec3::new(2.0, 5.5, 0.0)).len() < 1e-4);
+
+    // Check exported GLB validates and its binary animation output contains exact LE vec3 pairs:
+    // part: (2,1,0) -> (2,2,0), inner: (0,3,0) -> (0,3.5,0)
+    let (glb, _) = export_glb(&parsed.mesh, &pal, "repro", None).unwrap();
+    assert!(validate_glb_bytes(&glb).is_ok());
+    let pack = |vals: &[f32]| -> Vec<u8> { vals.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let part_bytes = pack(&[2.0, 1.0, 0.0, 2.0, 2.0, 0.0]);
+    let inner_bytes = pack(&[0.0, 3.0, 0.0, 0.0, 3.5, 0.0]);
+    assert!(
+        glb.windows(part_bytes.len()).any(|w| w == part_bytes.as_slice()),
+        "expected GLB translation channel (2,1,0)->(2,2,0) for node 'part'"
+    );
+    assert!(
+        glb.windows(inner_bytes.len()).any(|w| w == inner_bytes.as_slice()),
+        "expected GLB translation channel (0,3,0)->(0,3.5,0) for nested node 'inner'"
+    );
+
+    // Unknown node/bone with dp= must fail clearly rather than silently using origin
+    let bad_src = r#"
+anim drift dur=1
+  key 0 missing_node dp=0,1,0
+end
+box grey 0,0,0 1,1,1
+"#;
+    let err = compile_model(bad_src, "bad", &pal).unwrap_err();
+    assert!(err.contains("missing_node"), "unexpected error: {err}");
+}
