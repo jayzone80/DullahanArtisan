@@ -302,6 +302,6 @@ artisan spec
 
 ## Agent Skill
 
-Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling, rigging, procedural texture & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
+Ready-to-install, cross-platform Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (lean tool reference + engine-interop lookup tables under [`references/`](skill/dullahan-artisan/references/)).
 
 Install `artisan` on your `PATH` and copy or symlink `skill/dullahan-artisan` into your coding agent's skills directory.
