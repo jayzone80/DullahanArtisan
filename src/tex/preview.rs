@@ -261,15 +261,21 @@ pub fn render_tex_preview_png(tex: &BakedTexture, show_grid: bool) -> Vec<u8> {
     // HUD footer strip
     let fy = (cell * 2) as i32;
     canvas.fill_rect(0, fy, total_w as i32, footer_h as i32, [14, 16, 22, 255]);
+    let seam_tag = if tex.wrap == WrapMode::None {
+        "SEAM:N/A".to_string()
+    } else {
+        format!(
+            "SEAM A:{:.2}X N:{:.2}X H:{:.2}X",
+            tex.seam_albedo, tex.seam_normal, tex.seam_height
+        )
+    };
     let foot = format!(
-        "TEX: {} {}X{} WRAP:{} | SEAM A:{:.3} N:{:.3} H:{:.3} | AO:{:.2}..{:.2} | TRIS:{}",
+        "TEX: {} {}X{} WRAP:{} | {} | AO:{:.2}..{:.2} | TRIS:{}",
         tex.name.to_uppercase(),
         tex.width,
         tex.height,
         tex.wrap.label().to_uppercase(),
-        tex.seam_albedo,
-        tex.seam_normal,
-        tex.seam_height,
+        seam_tag,
         tex.ao_min,
         tex.ao_max,
         tex.tri_count

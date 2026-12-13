@@ -618,53 +618,102 @@ fn eval_mask(
     }
 }
 
+fn axis_seam_ratio(edge_mean: f32, inner_mean: f32) -> f32 {
+    if edge_mean < 1e-6 && inner_mean < 1e-6 {
+        1.0
+    } else if inner_mean < 1e-6 {
+        (edge_mean / 1e-6).min(999.0)
+    } else {
+        edge_mean / inner_mean
+    }
+}
+
 fn measure_seam_scalar(buf: &[f32], w: usize, h: usize, wrap_x: bool, wrap_y: bool) -> f32 {
-    let mut sum = 0.0f32;
-    let mut cnt = 0usize;
+    let mut ratio: Option<f32> = None;
     if wrap_x && w >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
         for y in 0..h {
             let row = y * w;
-            let border = (buf[row] - buf[row + w - 1]).abs();
-            let inner = 0.5 * ((buf[row + 1] - buf[row]).abs() + (buf[row + w - 1] - buf[row + w - 2]).abs());
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += (buf[row] - buf[row + w - 1]).abs() as f64;
+            for x in 0..(w - 1) {
+                inner_sum += (buf[row + x + 1] - buf[row + x]).abs() as f64;
+            }
         }
+        let r = axis_seam_ratio(
+            (edge_sum / h as f64) as f32,
+            (inner_sum / (h * (w - 1)) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
     if wrap_y && h >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
+        let last = (h - 1) * w;
         for x in 0..w {
-            let border = (buf[x] - buf[(h - 1) * w + x]).abs();
-            let inner = 0.5 * ((buf[w + x] - buf[x]).abs() + (buf[(h - 1) * w + x] - buf[(h - 2) * w + x]).abs());
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += (buf[x] - buf[last + x]).abs() as f64;
         }
+        for y in 0..(h - 1) {
+            let r0 = y * w;
+            let r1 = (y + 1) * w;
+            for x in 0..w {
+                inner_sum += (buf[r1 + x] - buf[r0 + x]).abs() as f64;
+            }
+        }
+        let r = axis_seam_ratio(
+            (edge_sum / w as f64) as f32,
+            (inner_sum / ((h - 1) * w) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
-    if cnt > 0 { sum / cnt as f32 } else { 0.0 }
+    ratio.unwrap_or(0.0)
 }
 
 fn measure_seam_vec3(buf: &[[f32; 3]], w: usize, h: usize, wrap_x: bool, wrap_y: bool) -> f32 {
-    let dist = |a: [f32; 3], b: [f32; 3]| {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    let dist = |a: [f32; 3], b: [f32; 3]| -> f64 {
+        let dx = (a[0] - b[0]) as f64;
+        let dy = (a[1] - b[1]) as f64;
+        let dz = (a[2] - b[2]) as f64;
+        (dx * dx + dy * dy + dz * dz).sqrt()
     };
-    let mut sum = 0.0f32;
-    let mut cnt = 0usize;
+    let mut ratio: Option<f32> = None;
     if wrap_x && w >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
         for y in 0..h {
             let row = y * w;
-            let border = dist(buf[row], buf[row + w - 1]);
-            let inner = 0.5 * (dist(buf[row + 1], buf[row]) + dist(buf[row + w - 1], buf[row + w - 2]));
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += dist(buf[row], buf[row + w - 1]);
+            for x in 0..(w - 1) {
+                inner_sum += dist(buf[row + x + 1], buf[row + x]);
+            }
         }
+        let r = axis_seam_ratio(
+            (edge_sum / h as f64) as f32,
+            (inner_sum / (h * (w - 1)) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
     if wrap_y && h >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
+        let last = (h - 1) * w;
         for x in 0..w {
-            let border = dist(buf[x], buf[(h - 1) * w + x]);
-            let inner = 0.5 * (dist(buf[w + x], buf[x]) + dist(buf[(h - 1) * w + x], buf[(h - 2) * w + x]));
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += dist(buf[x], buf[last + x]);
         }
+        for y in 0..(h - 1) {
+            let r0 = y * w;
+            let r1 = (y + 1) * w;
+            for x in 0..w {
+                inner_sum += dist(buf[r1 + x], buf[r0 + x]);
+            }
+        }
+        let r = axis_seam_ratio(
+            (edge_sum / w as f64) as f32,
+            (inner_sum / ((h - 1) * w) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
-    if cnt > 0 { sum / cnt as f32 } else { 0.0 }
+    ratio.unwrap_or(0.0)
 }
 
 pub fn bake_texture(spec: &TexSpec, pal_override: Option<&Path>) -> Result<BakedTexture, String> {

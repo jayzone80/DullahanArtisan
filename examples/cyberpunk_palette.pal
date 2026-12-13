@@ -3,42 +3,41 @@
 grid 8x4@16 bg=#141826
 
 # Row 0: Road, Concrete & Structural Neutrals
-# name           hex         rough  metal  emissive       ao
-asphalt_wet      #232836     .26    .06    -              1.0
-asphalt_dry      #2d3242     .78    0      -              1.0
-puddle_gloss     #1b2438     .08    .15    -              1.0
-road_stripe      #d8c27a     .62    0      -              1.0
-concrete_dark    #393f50     .86    0      -              1.0
-concrete_mid     #555d72     .82    0      -              1.0
-concrete_light   #768098     .76    0      -              1.0
-plinth_trim      #191d28     .65    .20    -              1.0
+asphalt_wet      #232836     rough=.26 metal=.06
+asphalt_dry      #2d3242     rough=.78
+puddle_gloss     #1b2438     rough=.08 metal=.15
+road_stripe      #d8c27a     rough=.62
+concrete_dark    #393f50     rough=.86
+concrete_mid     #555d72     rough=.82
+concrete_light   #768098     rough=.76
+plinth_trim      #191d28     rough=.65 metal=.20
 
 # Row 1: Architecture Cladding, Metals & Industrial Accents
-wall_navy        #26314a     .66    .12    -              1.0
-wall_slate       #384664     .58    .18    -              1.0
-wall_teal        #244958     .52    .22    -              1.0
-panel_crimson    #8c2640     .46    .15    -              1.0
-gunmetal_dark    #202632     .38    .88    -              1.0
-steel_brushed    #6f7b92     .30    .94    -              1.0
-copper_pipe      #a6633c     .36    .88    -              1.0
-chrome_bright    #b8c6dc     .16    .98    -              1.0
+wall_navy        #26314a     rough=.66 metal=.12
+wall_slate       #384664     rough=.58 metal=.18
+wall_teal        #244958     rough=.52 metal=.22
+panel_crimson    #8c2640     rough=.46 metal=.15
+gunmetal_dark    #202632     rough=.38 metal=.88
+steel_brushed    #6f7b92     rough=.30 metal=.94
+copper_pipe      #a6633c     rough=.36 metal=.88
+chrome_bright    #b8c6dc     rough=.16 metal=.98
 
 # Row 2: Props, Cyber-Bike Metallic Paint, Foliage & Warm Interior
-ceramic_white    #d8e2f0     .32    .15    -              1.0
-crimson_gloss    #b22448     .24    .38    -              1.0
-gold_anodized    #c88e38     .24    .92    -              1.0
-shop_wood        #6e432c     .76    0      -              1.0
-shop_counter     #9b6342     .68    0      -              1.0
-foliage_teal     #226b5c     .74    0      -              1.0
-foliage_bright   #3aa884     .68    0      -              1.0
-cable_rubber     #171a22     .84    0      -              1.0
+ceramic_white    #d8e2f0     rough=.32 metal=.15
+crimson_gloss    #b22448     rough=.24 metal=.38
+gold_anodized    #c88e38     rough=.24 metal=.92
+shop_wood        #6e432c     rough=.76
+shop_counter     #9b6342     rough=.68
+foliage_teal     #226b5c     rough=.74
+foliage_bright   #3aa884     rough=.68
+cable_rubber     #171a22     rough=.84
 
 # Row 3: HDR Emissive Neons & Translucent Holograms / Glass
-neon_cyan        #aefbff     .18    0      #00f0ff*4.5    1.0
-neon_magenta     #ff9ed4     .18    0      #ff1e8a*4.8    1.0
-neon_amber       #ffe49e     .22    0      #ff9e18*3.6    1.0
-neon_lime        #b4ffce     .18    0      #22ff78*3.4    1.0
-neon_red         #ff9e94     .18    0      #ff2820*4.2    1.0
-warm_interior    #ffdfa4     .40    0      #ffae42*1.8    1.0
-glass_holo       #2ae8ff58   .08    .06    #00d8ff*2.0    1.0
-glass_shop       #ffd48866   .10    .08    #ffaa44*0.8    1.0
+neon_cyan        #aefbff     rough=.18 emissive=#00f0ff*4.5
+neon_magenta     #ff9ed4     rough=.18 emissive=#ff1e8a*4.8
+neon_amber       #ffe49e     rough=.22 emissive=#ff9e18*3.6
+neon_lime        #b4ffce     rough=.18 emissive=#22ff78*3.4
+neon_red         #ff9e94     rough=.18 emissive=#ff2820*4.2
+warm_interior    #ffdfa4     rough=.40 emissive=#ffae42*1.8
+glass_holo       #2ae8ff58   rough=.08 metal=.06 emissive=#00d8ff*2.0
+glass_shop       #ffd48866   rough=.10 metal=.08 emissive=#ffaa44*0.8

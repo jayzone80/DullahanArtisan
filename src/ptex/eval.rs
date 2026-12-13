@@ -146,6 +146,7 @@ pub fn compile_ptex(spec: &PtexSpec, dump_names: &[String]) -> Result<PtexOutput
     for stmt in &spec.stmts {
         let line = stmt.line;
         let result = match &stmt.op {
+            Op::Copy(src) => get_buf(&env, src, line)?.clone(),
             Op::ConstGray(v) => Buf::Gray(GrayBuf::new(w, h, *v)),
             Op::ConstColor(c) => Buf::Color(ColorBuf::new(w, h, *c)),
             Op::Load { path, mode } => {
@@ -193,10 +194,14 @@ pub fn compile_ptex(spec: &PtexSpec, dump_names: &[String]) -> Result<PtexOutput
                 kind,
                 sx,
                 sy,
+                cx,
+                cy,
                 bevel,
                 rot_deg,
                 curve,
-            } => Buf::Gray(gen_shape(w, h, *kind, *sx, *sy, *bevel, *rot_deg, *curve)),
+            } => Buf::Gray(gen_shape(
+                w, h, *kind, *sx, *sy, *cx, *cy, *bevel, *rot_deg, *curve, wrap,
+            )),
             Op::Gradient {
                 angle_deg,
                 freq,
@@ -328,9 +333,18 @@ pub fn compile_ptex(spec: &PtexSpec, dump_names: &[String]) -> Result<PtexOutput
                 off_x,
                 off_y,
                 rot_deg,
+                wrap_override,
             } => {
                 let s = get_buf(&env, src, line)?;
-                op_transform(s, *tile_x, *tile_y, *off_x, *off_y, *rot_deg, wrap)
+                op_transform(
+                    s,
+                    *tile_x,
+                    *tile_y,
+                    *off_x,
+                    *off_y,
+                    *rot_deg,
+                    wrap_override.unwrap_or(wrap),
+                )
             }
             Op::Levels {
                 src,

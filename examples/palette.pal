@@ -1,68 +1,68 @@
 grid 8x8@16 bg=#d4dde8
 # Row 0: Foliage & Nature ramps
-grass_dark    #3a5f2c   .90  0     -
-grass_mid     #58863c   .88  0     -
-grass_light   #7ea952   .86  0     -
-pine_dark     #23422b   .90  0     -
-pine_mid      #35613e   .88  0     -
-pine_light    #4e8054   .86  0     -
-moss_mid      #627d3b   .90  0     -
-sand_warm     #d2bd92   .92  0     -
+grass_dark    #3a5f2c   rough=.90
+grass_mid     #58863c   rough=.88
+grass_light   #7ea952   rough=.86
+pine_dark     #23422b   rough=.90
+pine_mid      #35613e   rough=.88
+pine_light    #4e8054   rough=.86
+moss_mid      #627d3b   rough=.90
+sand_warm     #d2bd92   rough=.92
 
 # Row 1: Earth, Stone & Masonry ramps
-dirt_dark     #4b3828   .92  0     -
-dirt_mid      #6e543d   .90  0     -
-stone_dark    #474c54   .90  0     -
-stone_mid     #6f7782   .88  0     -
-stone_light   #9aa2ad   .85  0     -
-plaster_warm  #e6dfd1   .88  0     -
-plaster_shade #c8bfae   .90  0     -
-slate_blue    #3b4b5c   .84  0     -
+dirt_dark     #4b3828   rough=.92
+dirt_mid      #6e543d   rough=.90
+stone_dark    #474c54   rough=.90
+stone_mid     #6f7782   rough=.88
+stone_light   #9aa2ad   rough=.85
+plaster_warm  #e6dfd1   rough=.88
+plaster_shade #c8bfae   rough=.90
+slate_blue    #3b4b5c   rough=.84
 
 # Row 2: Wood ramps
-wood_dark     #442b1c   .86  0     -
-wood_oak      #744d30   .84  0     -
-wood_light    #a67549   .82  0     -
-wood_plank    #c79a6b   .84  0     -
-bark_dark     #3d2c22   .92  0     -
-canvas_cream  #dfd7c4   .92  0     -
-leather_dark  #52392b   .72  0     -
-seat_tan      #8a6d52   .85  0     -
+wood_dark     #442b1c   rough=.86
+wood_oak      #744d30   rough=.84
+wood_light    #a67549   rough=.82
+wood_plank    #c79a6b   rough=.84
+bark_dark     #3d2c22   rough=.92
+canvas_cream  #dfd7c4   rough=.92
+leather_dark  #52392b   rough=.72
+seat_tan      #8a6d52   rough=.85
 
 # Row 3: Vehicle, Architecture & Creature paints
-olive_dark    #3d5a34   .72  .05   -
-olive_body    #557a44   .64  .08   -
-olive_light   #6e9658   .60  .08   -
-roof_cream    #e3dfd0   .74  0     -
-red_dark      #8c2320   .68  .05   -
-red_paint     #c8362e   .58  .08   -
-terracotta    #b55038   .84  0     -
-terracotta_dk #843625   .86  0     -
+olive_dark    #3d5a34   rough=.72 metal=.05
+olive_body    #557a44   rough=.64 metal=.08
+olive_light   #6e9658   rough=.60 metal=.08
+roof_cream    #e3dfd0   rough=.74
+red_dark      #8c2320   rough=.68 metal=.05
+red_paint     #c8362e   rough=.58 metal=.08
+terracotta    #b55038   rough=.84
+terracotta_dk #843625   rough=.86
 
 # Row 4: Fox / Organic tones & Copper patina
-fox_dark      #a4471b   .86  0     -
-fox_orange    #d46528   .84  0     -
-fox_light     #ea8b44   .84  0     -
-fox_cream     #f2e9da   .86  0     -
-fox_charcoal  #262428   .86  0     -
-copper_patina #45897a   .45  .65   -
-copper_dark   #2e6358   .52  .60   -
-water_deep    #2c648278 .12  .05   -
+fox_dark      #a4471b   rough=.86
+fox_orange    #d46528   rough=.84
+fox_light     #ea8b44   rough=.84
+fox_cream     #f2e9da   rough=.86
+fox_charcoal  #262428   rough=.86
+copper_patina #45897a   rough=.45 metal=.65
+copper_dark   #2e6358   rough=.52 metal=.60
+water_deep    #2c648278 rough=.12 metal=.05
 
 # Row 5: Metals, Rubber & Glass
-rubber_dark   #1e2126   .88  .04   -
-bumper_dark   #2a2e35   .68  .25   -
-iron_dark     #353a42   .44  .88   -
-steel_mid     #8b949e   .32  .95   -
-alloy_light   #cfd6de   .24  .96   -
-brass_gold    #cfa44c   .28  .94   -
-glass_tint    #76bcd870 .08  .06   -
-glass_clear   #b8e4f558 .06  .05   -
+rubber_dark   #1e2126   rough=.88 metal=.04
+bumper_dark   #2a2e35   rough=.68 metal=.25
+iron_dark     #353a42   rough=.44 metal=.88
+steel_mid     #8b949e   rough=.32 metal=.95
+alloy_light   #cfd6de   rough=.24 metal=.96
+brass_gold    #cfa44c   rough=.28 metal=.94
+glass_tint    #76bcd870 rough=.08 metal=.06
+glass_clear   #b8e4f558 rough=.06 metal=.05
 
 # Row 6: Emissives & Signals
-headlight     #fff1a8   .25  0     #ffe278
-amber_glow    #ffbf40   .30  0     #ff9918
-tail_red      #e02828   .30  0     #ff2222
-beacon_gold   #fff4b8   .20  0     #ffcc44
-window_warm   #ffd880   .30  0     #ffaa38
-eye_amber     #f5c542   .22  0     #e89c1e
+headlight     #fff1a8   rough=.25 emissive=#ffe278
+amber_glow    #ffbf40   rough=.30 emissive=#ff9918
+tail_red      #e02828   rough=.30 emissive=#ff2222
+beacon_gold   #fff4b8   rough=.20 emissive=#ffcc44
+window_warm   #ffd880   rough=.30 emissive=#ffaa38
+eye_amber     #f5c542   rough=.22 emissive=#e89c1e

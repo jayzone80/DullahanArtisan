@@ -670,9 +670,9 @@ fn seamless_pbr_texture_and_trim_bake_with_svg_overlay() {
         spec.height = 256;
         let baked = bake_texture(&spec, None).unwrap();
         assert_eq!((baked.width, baked.height), (256, 256));
-        assert!(baked.seam_albedo < 0.015, "{path} albedo seam too high: {}", baked.seam_albedo);
-        assert!(baked.seam_normal < 0.05, "{path} normal seam too high: {}", baked.seam_normal);
-        assert!(baked.seam_height < 0.015, "{path} height seam too high: {}", baked.seam_height);
+        assert!(baked.seam_albedo < 2.5, "{path} albedo seam ratio too high: {:.2}x", baked.seam_albedo);
+        assert!(baked.seam_normal < 2.5, "{path} normal seam ratio too high: {:.2}x", baked.seam_normal);
+        assert!(baked.seam_height < 2.5, "{path} height seam ratio too high: {:.2}x", baked.seam_height);
         assert!(baked.ao_min < 0.75, "{path} expected real HBAO darkening, got min={}", baked.ao_min);
 
         assert!(inspect_and_verify_png(&baked.encode_basecolor_png()).is_ok());
@@ -708,10 +708,10 @@ fn hdr_emissive_strength_palette_gltf_and_linear_scaling() {
 
     let pal_src = r#"
 grid 4x2@16 bg=#18181c
-body_matte  #606870  .85  0   -
-glow_sdr    #ffffff  .30  0   #ffffff      # normal 1.0 SDR glow
-glow_hdr    #ff4411  .20  0   #ff3a0a*4.5  # HDR bloom multiplier
-glow_mid    #44ccff  .25  0   #44ccff es=2.25
+body_matte  #606870  rough=.85
+glow_sdr    #ffffff  rough=.30 emissive=#ffffff      # normal 1.0 SDR glow
+glow_hdr    #ff4411  rough=.20 emissive=#ff3a0a*4.5  # HDR bloom multiplier
+glow_mid    #44ccff  rough=.25 emissive=#44ccff es=2.25
 "#;
     let pal = Palette::parse(pal_src).unwrap();
     assert!((pal.max_emissive_strength() - 4.5).abs() < 1e-4);
@@ -1539,10 +1539,10 @@ end
 fn palette_gradients_span_linear_sampler_and_grad_projection() {
     let pal_src = r#"
 grid 6x3@16 bg=#18181c
-leaf_grad   #184020>#408030>#a0d848  0.90>0.65  0.0  -  1.0  span=3
-bark_vert   #301e12>#805636          0.95>0.80  0.0  -  1.0  span=2 dir=v
-glow_grad   #ff6600>#ffee88          0.30       0.0  #ff5500*1.5>#ffee88*3.5  1.0  span=2
-flat_stone  #808080                  0.85       0.0  -
+leaf_grad   #184020>#408030>#a0d848  rough=0.90>0.65 span=3
+bark_vert   #301e12>#805636          rough=0.95>0.80 span=2 dir=v
+glow_grad   #ff6600>#ffee88          rough=0.30 emissive=#ff5500*1.5>#ffee88*3.5 span=2
+flat_stone  #808080                  rough=0.85
 "#;
     let pal = Palette::parse(pal_src).unwrap();
     assert!(pal.has_gradients());
@@ -1998,7 +1998,7 @@ fn anim_dp_key_uses_node_rest_translation() {
     use dullahan_artisan::mesh::anim::evaluate_pose;
     use dullahan_artisan::mesh::gltf::export_glb;
 
-    let pal = Palette::parse("grid 2x1@16\ngrey #a0a5a9 .5 0 -\n").unwrap();
+    let pal = Palette::parse("grid 2x1@16\ngrey #a0a5a9 rough=.5\n").unwrap();
 
     // Issue #3 repro + nested node + forward-declared anim before node
     let src = r#"

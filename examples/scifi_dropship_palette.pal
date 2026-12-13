@@ -3,17 +3,17 @@
 grid 6x3@16 bg=#1c222c
 
 # Industrial hull armor gradients (smooth top-to-bottom subtle value ramp in 1 draw call!)
-hull_orange     #78461e>#a4652c>#d68f42    0.58>0.46  0.14  -  1.0  span=2
-hull_white      #989388>#c4bfb3>#dbd5c9    0.56>0.44  0.08  -  1.0  span=2
-frame_dark      #2a2824>#46433e            0.46>0.38  0.65  -  1.0  span=2
-metal_grey      #52504c>#7e7b74            0.40>0.32  0.76  -  1.0  span=2
+hull_orange     #78461e>#a4652c>#d68f42    rough=0.58>0.46 metal=0.14 span=2
+hull_white      #989388>#c4bfb3>#dbd5c9    rough=0.56>0.44 metal=0.08 span=2
+frame_dark      #2a2824>#46433e            rough=0.46>0.38 metal=0.65 span=2
+metal_grey      #52504c>#7e7b74            rough=0.40>0.32 metal=0.76 span=2
 # Glowing HDR cyan plasma thruster nozzle gradient
-thruster_cyan   #168aa2>#42cce0>#aef4ff    0.22       0.00  #18a4be*2.0>#58e6f8*4.2  1.0  span=2
+thruster_cyan   #168aa2>#42cce0>#aef4ff    rough=0.22 emissive=#18a4be*2.0>#58e6f8*4.2 span=2
 
 # Crisp flat accents, recessed intakes, cabin backing, headlights & translucent tinted cockpit glass
-intake_dark     #1f2122    0.72  0.40  -
-seam_dark       #242320    0.60  0.50  -
-cabin_dark      #1d1b1c    0.75  0.10  -
-glass_canopy    #383435cc  0.08  0.14  -
-headlight_glow  #f2f7f5    0.15  0.00  #e2f4ff*3.8
-sensor_lens     #252426    0.12  0.25  -
+intake_dark     #1f2122    rough=0.72 metal=0.40
+seam_dark       #242320    rough=0.60 metal=0.50
+cabin_dark      #1d1b1c    rough=0.75 metal=0.10
+glass_canopy    #383435cc  rough=0.08 metal=0.14
+headlight_glow  #f2f7f5    rough=0.15 emissive=#e2f4ff*3.8
+sensor_lens     #252426    rough=0.12 metal=0.25

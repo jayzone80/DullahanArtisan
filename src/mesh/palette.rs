@@ -267,7 +267,7 @@ impl Palette {
 
             if tokens.len() < 2 {
                 return Err(format!(
-                    "palette line {lineno}: expected '<name> <#hex[>#hex...]> [rough] [metal] [emissive[*strength]] [ao] [span=N|WxH] [dir=h|v] [at=c,r]'"
+                    "palette line {lineno}: expected '<name> <#hex[>#hex...]> [rough=.88] [metal=0] [emissive=#hex|1[*strength]|-] [ao=1] [es=1] [span=N|WxH] [dir=h|v] [at=c,r]'"
                 ));
             }
             let name = tokens[0].to_string();
@@ -287,77 +287,79 @@ impl Palette {
             let mut span_spec: Option<(u32, Option<u32>)> = None; // (n_or_w, optional_h)
             let mut dir_override: Option<GradDir> = None;
 
-            let mut pos_idx = 0usize;
             for &tok in &tokens[2..] {
-                if let Some(at) = tok.strip_prefix("at=") {
-                    let parts: Vec<&str> = at.split(',').collect();
-                    if parts.len() != 2 {
-                        return Err(format!("palette line {lineno}: invalid at=c,r '{tok}'"));
+                let Some((k, v)) = tok.split_once('=') else {
+                    return Err(format!(
+                        "palette line {lineno}: unexpected positional token '{tok}' (use key=val: rough=, metal=, emissive=, ao=, es=, span=, dir=, at=)"
+                    ));
+                };
+                match k.to_ascii_lowercase().as_str() {
+                    "at" => {
+                        let parts: Vec<&str> = v.split(',').collect();
+                        if parts.len() != 2 {
+                            return Err(format!("palette line {lineno}: invalid at=c,r '{tok}'"));
+                        }
+                        let c: u32 = parts[0]
+                            .parse()
+                            .map_err(|_| format!("palette line {lineno}: bad col in '{tok}'"))?;
+                        let r: u32 = parts[1]
+                            .parse()
+                            .map_err(|_| format!("palette line {lineno}: bad row in '{tok}'"))?;
+                        explicit_cell = Some((c, r));
                     }
-                    let c: u32 = parts[0]
-                        .parse()
-                        .map_err(|_| format!("palette line {lineno}: bad col in '{tok}'"))?;
-                    let r: u32 = parts[1]
-                        .parse()
-                        .map_err(|_| format!("palette line {lineno}: bad row in '{tok}'"))?;
-                    explicit_cell = Some((c, r));
-                } else if let Some(sp) = tok.strip_prefix("span=") {
-                    if let Some((ws, hs)) = sp.split_once('x').or_else(|| sp.split_once('X')) {
-                        let sw: u32 = ws
-                            .parse()
-                            .map_err(|_| format!("palette line {lineno}: bad span width in '{tok}'"))?;
-                        let sh: u32 = hs
-                            .parse()
-                            .map_err(|_| format!("palette line {lineno}: bad span height in '{tok}'"))?;
-                        if sw == 0 || sh == 0 {
-                            return Err(format!("palette line {lineno}: span dimensions must be >= 1"));
-                        }
-                        span_spec = Some((sw, Some(sh)));
-                    } else {
-                        let n: u32 = sp
-                            .parse()
-                            .map_err(|_| format!("palette line {lineno}: bad span count in '{tok}'"))?;
-                        if n == 0 {
-                            return Err(format!("palette line {lineno}: span must be >= 1"));
-                        }
-                        span_spec = Some((n, None));
-                    }
-                } else if let Some(ds) = tok.strip_prefix("dir=") {
-                    dir_override = Some(match ds.to_ascii_lowercase().as_str() {
-                        "h" | "horiz" | "horizontal" | "x" | "u" => GradDir::Horiz,
-                        "v" | "vert" | "vertical" | "y" => GradDir::Vert,
-                        _ => {
-                            return Err(format!(
-                                "palette line {lineno}: invalid dir='{ds}' (use h|v)"
-                            ))
-                        }
-                    });
-                } else if let Some(v) = tok.strip_prefix("r=") {
-                    rough_stops = parse_unit_stops(v, lineno, "roughness")?;
-                } else if let Some(v) = tok.strip_prefix("m=") {
-                    metal_stops = parse_unit_stops(v, lineno, "metallic")?;
-                } else if let Some(v) = tok.strip_prefix("e=") {
-                    emissive_raw = parse_emissive_stops(v, &color_stops, lineno)?;
-                } else if let Some(v) = tok
-                    .strip_prefix("emit_strength=")
-                    .or_else(|| tok.strip_prefix("es="))
-                {
-                    explicit_emit_strength = Some(parse_nonneg(v, lineno, "emit_strength")?);
-                } else if let Some(v) = tok.strip_prefix("ao=") {
-                    ao_stops = parse_unit_stops(v, lineno, "ao")?;
-                } else {
-                    match pos_idx {
-                        0 => rough_stops = parse_unit_stops(tok, lineno, "roughness")?,
-                        1 => metal_stops = parse_unit_stops(tok, lineno, "metallic")?,
-                        2 => emissive_raw = parse_emissive_stops(tok, &color_stops, lineno)?,
-                        3 => ao_stops = parse_unit_stops(tok, lineno, "ao")?,
-                        _ => {
-                            return Err(format!(
-                                "palette line {lineno}: unexpected extra token '{tok}'"
-                            ))
+                    "span" => {
+                        if let Some((ws, hs)) = v.split_once('x').or_else(|| v.split_once('X')) {
+                            let sw: u32 = ws
+                                .parse()
+                                .map_err(|_| format!("palette line {lineno}: bad span width in '{tok}'"))?;
+                            let sh: u32 = hs
+                                .parse()
+                                .map_err(|_| format!("palette line {lineno}: bad span height in '{tok}'"))?;
+                            if sw == 0 || sh == 0 {
+                                return Err(format!("palette line {lineno}: span dimensions must be >= 1"));
+                            }
+                            span_spec = Some((sw, Some(sh)));
+                        } else {
+                            let n: u32 = v
+                                .parse()
+                                .map_err(|_| format!("palette line {lineno}: bad span count in '{tok}'"))?;
+                            if n == 0 {
+                                return Err(format!("palette line {lineno}: span must be >= 1"));
+                            }
+                            span_spec = Some((n, None));
                         }
                     }
-                    pos_idx += 1;
+                    "dir" => {
+                        dir_override = Some(match v.to_ascii_lowercase().as_str() {
+                            "h" | "horiz" | "horizontal" | "x" | "u" => GradDir::Horiz,
+                            "v" | "vert" | "vertical" | "y" => GradDir::Vert,
+                            _ => {
+                                return Err(format!(
+                                    "palette line {lineno}: invalid dir='{v}' (use h|v)"
+                                ))
+                            }
+                        });
+                    }
+                    "rough" | "roughness" | "r" => {
+                        rough_stops = parse_unit_stops(v, lineno, "roughness")?;
+                    }
+                    "metal" | "metallic" | "m" => {
+                        metal_stops = parse_unit_stops(v, lineno, "metallic")?;
+                    }
+                    "emissive" | "emit" | "e" => {
+                        emissive_raw = parse_emissive_stops(v, &color_stops, lineno)?;
+                    }
+                    "es" | "emit_strength" => {
+                        explicit_emit_strength = Some(parse_nonneg(v, lineno, "emit_strength")?);
+                    }
+                    "ao" => {
+                        ao_stops = parse_unit_stops(v, lineno, "ao")?;
+                    }
+                    _ => {
+                        return Err(format!(
+                            "palette line {lineno}: unknown swatch option '{tok}' (valid keys: rough=, metal=, emissive=, ao=, es=, span=, dir=, at=)"
+                        ));
+                    }
                 }
             }
 
@@ -1116,11 +1118,11 @@ mod tests {
     fn palette_parse_and_atlases() {
         let src = r#"
 grid 4x2@16 bg=#18181c
-# name      hex        rough metal emissive
-mat_a       #808080    .90   0     -
-mat_metal   #c0c4c8    .25   1.0   -
-mat_glass   #88bbdd80  .10   0     -
-mat_glow    #ffeeaa    .35   0     #ffaa33
+# name      hex        options
+mat_a       #808080    rough=.90
+mat_metal   #c0c4c8    rough=.25 metal=1.0
+mat_glass   #88bbdd80  rough=.10
+mat_glow    #ffeeaa    rough=.35 emissive=#ffaa33 ao=.9
 "#;
         let pal = Palette::parse(src).unwrap();
         assert_eq!(pal.width, 64);
@@ -1141,5 +1143,11 @@ mat_glow    #ffeeaa    .35   0     #ffaa33
         let info = inspect_and_verify_png(&png).unwrap();
         assert_eq!((info.width, info.height), (64, 32));
         assert!(png.len() < 512, "flat atlas PNG should compress tiny, got {}", png.len());
+
+        // Reject positional values and unknown keys with clear diagnostics
+        let err_pos = Palette::parse("grid 2x1@16\nmat #808080 .5\n").unwrap_err();
+        assert!(err_pos.contains("key=val"), "unexpected err: {err_pos}");
+        let err_key = Palette::parse("grid 2x1@16\nmat #808080 foo=1\n").unwrap_err();
+        assert!(err_key.contains("unknown swatch option"), "unexpected err: {err_key}");
     }
 }

@@ -707,7 +707,7 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
         "drv" | "sat" => {
             let amount = match pos.first() {
                 Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
-                None => 2.0,
+                None => opt_eval(&flags, "amt", 2.0, env, lineno)?,
             };
             let asym = opt_eval(&flags, "asym", 0.0, env, lineno)?;
             Ok(FxSpec::Drive { amount, asym, mix })
@@ -715,7 +715,7 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
         "crush" => {
             let bits = match pos.first() {
                 Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
-                None => 6.0,
+                None => opt_eval(&flags, "bits", 6.0, env, lineno)?,
             };
             let rate_hz = match pos.get(1) {
                 Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
@@ -724,9 +724,26 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
             Ok(FxSpec::Bitcrush { bits, rate_hz, mix })
         }
         "cho" => {
-            let rate = pos.first().map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(0.5);
-            let depth_ms = pos.get(1).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(3.0);
-            let m = pos.get(2).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(if flags.contains_key("mix") { mix } else { 0.4 });
+            let rate = match pos.first() {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "rate", 0.5, env, lineno)?,
+            };
+            let depth_ms = match pos.get(1) {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => {
+                    if flags.contains_key("depth") {
+                        opt_eval(&flags, "depth", 3.0, env, lineno)?
+                    } else {
+                        opt_eval(&flags, "depthms", 3.0, env, lineno)?
+                    }
+                }
+            };
+            let m = pos
+                .get(2)
+                .map(|s| env.eval(s))
+                .transpose()
+                .map_err(|e| format!("line {lineno}: {e}"))?
+                .unwrap_or(if flags.contains_key("mix") { mix } else { 0.4 });
             let delay_ms = opt_eval(&flags, "dly", 12.0, env, lineno)?;
             Ok(FxSpec::Chorus {
                 rate,
@@ -742,6 +759,8 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
                 beats = Some(env.eval(b).map_err(|e| format!("line {lineno}: {e}"))?);
             } else if let Some(s) = pos.first() {
                 time_sec = env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?;
+            } else if flags.contains_key("t") {
+                time_sec = opt_eval(&flags, "t", 0.25, env, lineno)?;
             }
             let feedback = opt_eval(&flags, "fb", 0.35, env, lineno)?;
             let damp_hz = opt_eval(&flags, "damp", 4000.0, env, lineno)?;
@@ -757,8 +776,16 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
             })
         }
         "rev" => {
-            let room = pos.first().map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(0.75);
-            let m = pos.get(1).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(if flags.contains_key("mix") { mix } else { 0.3 });
+            let room = match pos.first() {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "room", 0.75, env, lineno)?,
+            };
+            let m = pos
+                .get(1)
+                .map(|s| env.eval(s))
+                .transpose()
+                .map_err(|e| format!("line {lineno}: {e}"))?
+                .unwrap_or(if flags.contains_key("mix") { mix } else { 0.3 });
             let damp = opt_eval(&flags, "damp", 0.4, env, lineno)?;
             let pre_delay_ms = opt_eval(&flags, "pre", 0.0, env, lineno)?;
             Ok(FxSpec::Reverb {
@@ -769,11 +796,32 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
             })
         }
         "cmp" => {
-            let threshold_db = pos.first().map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(-12.0);
-            let ratio = pos.get(1).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(3.0);
-            let attack = pos.get(2).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(0.01);
-            let release = pos.get(3).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(0.12);
-            let makeup_db = pos.get(4).map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(0.0);
+            let threshold_db = match pos.first() {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "thr", -12.0, env, lineno)?,
+            };
+            let ratio = match pos.get(1) {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => {
+                    if flags.contains_key("ratio") {
+                        opt_eval(&flags, "ratio", 3.0, env, lineno)?
+                    } else {
+                        opt_eval(&flags, "rat", 3.0, env, lineno)?
+                    }
+                }
+            };
+            let attack = match pos.get(2) {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "atk", 0.01, env, lineno)?,
+            };
+            let release = match pos.get(3) {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "rel", 0.12, env, lineno)?,
+            };
+            let makeup_db = match pos.get(4) {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "mk", 0.0, env, lineno)?,
+            };
             Ok(FxSpec::Compressor {
                 threshold_db,
                 ratio,
@@ -783,7 +831,10 @@ fn parse_fx_segment(seg: &str, env: &ExprEnv, lineno: usize) -> Result<FxSpec, S
             })
         }
         "wid" => {
-            let amount = pos.first().map(|s| env.eval(s)).transpose().map_err(|e| format!("line {lineno}: {e}"))?.unwrap_or(1.2);
+            let amount = match pos.first() {
+                Some(s) => env.eval(s).map_err(|e| format!("line {lineno}: {e}"))?,
+                None => opt_eval(&flags, "amt", 1.2, env, lineno)?,
+            };
             Ok(FxSpec::Width { amount })
         }
         _ => Err(format!("line {lineno}: unknown FX '{op}'")),

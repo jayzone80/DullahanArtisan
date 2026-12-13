@@ -61,16 +61,20 @@ out albedo=albedo height=height rough=rough metal=0.05 ao=ao
     assert_eq!(out1.encode_height16_png(), out2.encode_height16_png());
     assert_eq!(out1.encode_orm_png(), out2.encode_orm_png());
 
-    // Periodic seamlessness: wrapped borders should have negligible excess seam discontinuity
+    // Periodic seamlessness: wrapped border step ratio should stay close to interior step (~1.0x)
     assert!(
-        out1.seam_height < 0.02,
-        "height seam too large: {}",
+        out1.seam_height < 2.0,
+        "height seam ratio too large: {:.2}x",
         out1.seam_height
     );
-    // Piece-wise constant flood_fill IDs jump sharply at cell edges; verify albedo seam stays low
     assert!(
-        out1.seam_albedo < 0.08,
-        "albedo seam too large: {}",
+        out1.seam_normal < 2.0,
+        "normal seam ratio too large: {:.2}x",
+        out1.seam_normal
+    );
+    assert!(
+        out1.seam_albedo < 2.5,
+        "albedo seam ratio too large: {:.2}x",
         out1.seam_albedo
     );
     assert!(out1.ao_min < out1.ao_max, "HBAO should vary with relief");
@@ -156,4 +160,78 @@ fn ptex_error_diagnostics() {
     let bad2 = parse_ptex("ptex x size=32\nc = const #ff0000\nb = invert c\nout albedo=c", "x").unwrap();
     let err2 = compile_ptex(&bad2, &[]).unwrap_err();
     assert!(err2.contains("grayscale"), "unexpected error: {err2}");
+
+    // Unknown operator or undefined buffer on single-token assignment
+    let err3 = parse_ptex("ptex x size=32\na = missing_var\nout albedo=a", "x").unwrap_err();
+    assert!(err3.contains("missing_var"), "unexpected error: {err3}");
+}
+
+#[test]
+fn ptex_copy_shape_pos_transform_wrap_warp_and_seam_ratio() {
+    // 1. Buffer copy (`m = src`), explicit `copy`, literal shorthand, `shape pos=`, and `transform wrap=` override
+    let dsl = r#"
+ptex util_test size=64 wrap=x seed=7
+s1 = shape disc w=0.25 h=0.25 pos=0.25,0.25 bev=0.05
+s2 = s1
+s3 = copy s2
+lit_g = 0.4
+lit_c = #336699
+# Under wrap=x, default transform clamps Y, while wrap=xy repeats vertically too
+tiled_y = transform s1 tile=2,2 wrap=xy
+out albedo=lit_c height=tiled_y rough=lit_g
+"#;
+    let spec = parse_ptex(dsl, "util_test").unwrap();
+    let out = compile_ptex(&spec, &[]).unwrap();
+    // With pos=0.25,0.25 and tile=2,2 wrap=xy, both top and bottom halves should have peaks
+    let top_max = out.height_norm[0..32 * 64].iter().copied().fold(0.0f32, f32::max);
+    let bot_max = out.height_norm[32 * 64..].iter().copied().fold(0.0f32, f32::max);
+    assert!(top_max > 0.8 && bot_max > 0.8, "expected vertical repeat with wrap=xy: top={top_max} bot={bot_max}");
+
+    // 2. Resolution-independent `warp` visibly bends a horizontal stripe at both 64 and 128 px
+    let warp_dsl = |sz: usize| format!(r#"
+ptex warp_test size={sz} wrap=xy seed=11
+bar = shape box w=1.0 h=0.2 pos=0.5,0.5 bev=0.02
+g   = fbm scale=2,2 oct=2 seed=3
+g   = auto_levels g
+w   = warp bar by=g str=0.25
+out albedo=w height=w
+"#);
+    let w64 = compile_ptex(&parse_ptex(&warp_dsl(64), "w64").unwrap(), &[]).unwrap();
+    let w128 = compile_ptex(&parse_ptex(&warp_dsl(128), "w128").unwrap(), &[]).unwrap();
+    // Check that the warped bar moved away from the flat horizontal band at y=0.5 (vertical variance across x)
+    let row_var = |out: &dullahan_artisan::ptex::PtexOutput| {
+        let y = (out.height as f32 * 0.40) as usize;
+        let row = &out.height_norm[y * out.width..(y + 1) * out.width];
+        let lo = row.iter().copied().fold(1.0f32, f32::min);
+        let hi = row.iter().copied().fold(0.0f32, f32::max);
+        hi - lo
+    };
+    assert!(row_var(&w64) > 0.3, "warp at 64px barely moved: {}", row_var(&w64));
+    assert!(row_var(&w128) > 0.3, "warp at 128px barely moved: {}", row_var(&w128));
+
+    // 3. Seam ratio: periodic voronoi f2_minus_f1 stays near ~1.0x at both 64 and 128 px,
+    // while sawtooth gradient (wave=0) spikes >> 5x
+    let vor_64 = compile_ptex(
+        &parse_ptex("ptex v size=64 wrap=xy seed=5\nh = voronoi scale=6 mode=f2_minus_f1\nout albedo=h height=h", "v").unwrap(),
+        &[],
+    ).unwrap();
+    let vor_128 = compile_ptex(
+        &parse_ptex("ptex v size=128 wrap=xy seed=5\nh = voronoi scale=6 mode=f2_minus_f1\nout albedo=h height=h", "v").unwrap(),
+        &[],
+    ).unwrap();
+    assert!(vor_64.seam_normal < 1.8 && vor_128.seam_normal < 1.8,
+        "periodic voronoi normal seam should be ~1x: 64={:.2}x 128={:.2}x", vor_64.seam_normal, vor_128.seam_normal);
+
+    let saw = compile_ptex(
+        &parse_ptex("ptex s size=64 wrap=xy\nh = gradient dir=x freq=1 wave=0\nout albedo=h height=h", "s").unwrap(),
+        &[],
+    ).unwrap();
+    assert!(saw.seam_height > 20.0, "sawtooth gradient should flag high seam ratio, got {:.2}x", saw.seam_height);
+
+    let wave = compile_ptex(
+        &parse_ptex("ptex w size=64 wrap=xy\nh = gradient dir=x freq=1 wave=1\nout albedo=h height=h", "w").unwrap(),
+        &[],
+    ).unwrap();
+    // Exact slope ratio at u=0 for sin(2*pi*u) is pi/2 ~= 1.57x
+    assert!(wave.seam_height < 1.8, "sine wave gradient should be seamless (~pi/2), got {:.2}x", wave.seam_height);
 }

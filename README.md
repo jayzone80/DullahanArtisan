@@ -83,7 +83,7 @@ Author full humanoid or mechanical rigs with automatic smooth + rigid skinning, 
 ### Seamless 1K PBR Textures & Architectural Trim Sheets (`.tex` + `.svg` → Albedo + Normal + Height16 + ORM)
 Sculpt toroidally wrapped 3D reliefs and procedural masonry, bake 2×2 SSAA PBR texture maps, and layer procedural weathering + carved `.svg` overlays directly into normal, height, and HBAO maps:
 
-| 1K Mossy Stone Wall (`wrap=xy`, `seam=0.000`, 3D PBR Sphere) | 1K Matching Stone Trim Sheet (`wrap=x`, Carved SVG Frieze, 3D Pillar) |
+| 1K Mossy Stone Wall (`wrap=xy`, 3D PBR Sphere) | 1K Matching Stone Trim Sheet (`wrap=x`, Carved SVG Frieze, 3D Pillar) |
 | :---: | :---: |
 | ![Mossy Stone Wall PBR QA](docs/showcase/mossy_stone_wall_qa.png) | ![Medieval Stone Trim Sheet PBR QA](docs/showcase/medieval_stone_trim_qa.png) |
 | [`mossy_stone_wall.tex`](examples/textures/mossy_stone_wall.tex) + [cracks](examples/textures/wall_cracks_chips.svg) / [moss](examples/textures/wall_moss_tufts.svg) | [`medieval_stone_trim.tex`](examples/textures/medieval_stone_trim.tex) + [carved frieze](examples/textures/trim_carvings.svg) |
@@ -149,7 +149,7 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 
 ### Core Philosophy
 - **Zero-Dependency Single Binary**: ~**2.8 MB** native static executable (`std`-only Rust) for **Linux, macOS, and Windows** with millisecond startup.
-- **LLM-Native Plaintext DSLs (No MCP Required)**: Compact line-oriented syntax with `$var` math expressions, semantic material/voice names, `@id` part tagging, and `artisan spec` built straight into the binary.
+- **LLM-Native Plaintext DSLs (No MCP Required)**: Compact line-oriented syntax with `$var` math expressions, semantic material/voice names, `@id` part tagging, and a modular [`dullahan-artisan`](skill/dullahan-artisan/SKILL.md) Agent Skill documenting every DSL directly from the parsers.
 - **Engine-Ready Standards**: Exports validated glTF 2.0 / GLB, PNG, and 16-bit PCM WAV ready for **Godot 4, Unreal Engine 5, Unity, Three.js, and Blender**.
 
 ### 3D Modeling, Sculpting & Composition (`.mdl`)
@@ -200,10 +200,10 @@ Zero-dependency SVG validator & 4-subscanline anti-aliased rasterizer with GPU t
 ```text
 # Shared PBR atlas (.pal) — one line per tile -> BaseColor + ORM + Emissive maps
 grid 8x8@16 bg=#d4dde8
-wood_oak    #744d30   .84  0     -
-steel_mid   #8b949e   .32  .95   -
-glass_tint  #76bcd870 .08  .06   -
-beacon_gold #fff4b8   .20  0     #ffcc44*3.5
+wood_oak    #744d30   rough=.84
+steel_mid   #8b949e   rough=.32 metal=.95
+glass_tint  #76bcd870 rough=.08 metal=.06
+beacon_gold #fff4b8   rough=.20 emissive=#ffcc44*3.5
 ```
 
 ```text
@@ -264,8 +264,8 @@ artisan pal examples/palette.pal -o out/palette --sheet out/palette_sheet.png
 artisan mesh examples/models/offroad_4x4.mdl -o out/offroad_4x4.glb --render out/offroad_4x4.png --turn out/offroad_4x4_turn.png --yaw 35 --pitch 20
 artisan mesh examples/models/fox_on_stones.mdl -o out/fox_on_stones.glb --render out/fox_on_stones.png --yaw 32 --pitch 18
 artisan mesh examples/models/workbench_tools.mdl -o out/workbench_tools.glb --ov red_paint:slate_blue --render out/workbench_blue.png
-artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --lod 0.5,0.25 --render out/cyberpunk_street.png --sockets --yaw 32 --pitch 24 --bg 141826
-artisan mesh examples/models/dungeon_bay_trim.mdl -o out/dungeon_bay_trim.glb --bake-ao --render out/dungeon_bay_trim.png --size 880x640 --yaw -22 --pitch 22 --bg 1a1f2b
+artisan mesh examples/models/cyberpunk_street.mdl -o out/cyberpunk_street.glb --lod 0.5,0.25 --render out/cyberpunk_street.png --sockets --yaw 32 --pitch 24 --bg "#141826"
+artisan mesh examples/models/dungeon_bay_trim.mdl -o out/dungeon_bay_trim.glb --bake-ao --render out/dungeon_bay_trim.png --size 880x640 --yaw -22 --pitch 22 --bg "#1a1f2b"
 artisan mesh examples/models/stone_arch_bridge.mdl -o out/stone_arch_bridge.glb --render out/stone_bridge_lattice.png --lattice --yaw 28 --pitch 20
 artisan mesh examples/models/scifi_dropship.mdl -o out/scifi_dropship.glb --camera hero_ref --ref examples/models/scifi_dropship_ref.png --compare side-by-side --render out/dropship_compare.png
 artisan mesh examples/models/props_shotgun_medkit.mdl --focus medkit --render out/medkit_zoom.png
@@ -295,13 +295,10 @@ artisan ptex examples/textures/rail_ballast.ptex  -o out/rail_ballast  --preview
 artisan ptex examples/textures/meadow_grass.ptex  -o out/meadow_grass  --preview out/meadow_grass_qa.png
 artisan ptex examples/textures/granite_cliff.ptex -o out/granite_cliff --preview out/granite_cliff_qa.png --dump strata1,outcrop,moss_m --dump-dir out/debug
 artisan ptex --pick-grad photo_granite.png 0.1,0.2..0.9,0.8 --stops 6 --sort lum
-
-# Print the canonical DSL & SVG grammar straight from the binary
-artisan spec
 ```
 
 ## Agent Skill
 
-Ready-to-install, cross-platform, genre-neutral Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) (including concise universal modeling, rigging, procedural texture & sound-design craft principles under [`references/`](skill/dullahan-artisan/references/)).
+Ready-to-install Agent Skill: [`skill/dullahan-artisan/`](skill/dullahan-artisan/SKILL.md) with per-DSL syntax references (`pal`, `mdl`, `ptex`, `tex`, `terrain`, `sfx`, `svg`) under [`references/`](skill/dullahan-artisan/references/).
 
 Install `artisan` on your `PATH` and copy or symlink `skill/dullahan-artisan` into your coding agent's skills directory.

@@ -35,9 +35,12 @@ pub fn gen_shape(
     kind: ShapeKind,
     sx: f32,
     sy: f32,
+    cx: f32,
+    cy: f32,
     bevel: f32,
     rot_deg: f32,
     curve: f32,
+    wrap: WrapMode,
 ) -> GrayBuf {
     let rad = rot_deg.to_radians();
     let (sr, cr) = rad.sin_cos();
@@ -48,8 +51,14 @@ pub fn gen_shape(
     let inv_h = 1.0 / h as f32;
 
     GrayBuf::from_fn(w, h, |x, y| {
-        let px = (x as f32 + 0.5) * inv_w - 0.5;
-        let py = (y as f32 + 0.5) * inv_h - 0.5;
+        let mut px = (x as f32 + 0.5) * inv_w - cx;
+        let mut py = (y as f32 + 0.5) * inv_h - cy;
+        if wrap.wrap_x() {
+            px -= px.round();
+        }
+        if wrap.wrap_y() {
+            py -= py.round();
+        }
         let rx = px * cr + py * sr;
         let ry = -px * sr + py * cr;
 
@@ -497,26 +506,33 @@ pub fn op_blur_color(
     })
 }
 
-/// Gradient-based warp: displaces UVs along the gradient of `guide`.
+/// Gradient-based warp: displaces UVs along the UV-space gradient of `guide`
+/// (resolution-independent and clamped to `±|strength|` UV per axis).
 pub fn op_warp(src: &Buf, guide: &GrayBuf, strength: f32, wrap: WrapMode) -> Buf {
     let w = guide.w;
     let h = guide.h;
-    let inv_w = 1.0 / w as f32;
-    let inv_h = 1.0 / h as f32;
-    // Scale gradient so `strength` is intuitive in UV units (~0.02..0.2)
-    let scale = strength * (w.max(h) as f32) * 0.25;
+    let wf = w as f32;
+    let hf = h as f32;
+    let inv_w = 1.0 / wf;
+    let inv_h = 1.0 / hf;
+    let max_d = strength.abs();
+    let k = 0.04 * strength;
 
     match src {
         Buf::Gray(g) => Buf::Gray(GrayBuf::from_fn(w, h, |x, y| {
             let (gx, gy) = guide.gradient(x, y, wrap);
-            let u = (x as f32 + 0.5) * inv_w + gx * scale * inv_w;
-            let v = (y as f32 + 0.5) * inv_h + gy * scale * inv_h;
+            let du = (gx * wf * k).clamp(-max_d, max_d);
+            let dv = (gy * hf * k).clamp(-max_d, max_d);
+            let u = (x as f32 + 0.5) * inv_w + du;
+            let v = (y as f32 + 0.5) * inv_h + dv;
             g.sample_bilinear(u, v, wrap)
         })),
         Buf::Color(c) => Buf::Color(ColorBuf::from_fn(w, h, |x, y| {
             let (gx, gy) = guide.gradient(x, y, wrap);
-            let u = (x as f32 + 0.5) * inv_w + gx * scale * inv_w;
-            let v = (y as f32 + 0.5) * inv_h + gy * scale * inv_h;
+            let du = (gx * wf * k).clamp(-max_d, max_d);
+            let dv = (gy * hf * k).clamp(-max_d, max_d);
+            let u = (x as f32 + 0.5) * inv_w + du;
+            let v = (y as f32 + 0.5) * inv_h + dv;
             c.sample_bilinear(u, v, wrap)
         })),
     }

@@ -147,68 +147,106 @@ pub fn hbao_from_height(
     })
 }
 
-pub fn measure_seam_gray(buf: &GrayBuf, wrap: WrapMode) -> f32 {
-    let w = buf.w;
-    let h = buf.h;
-    let mut sum = 0.0f32;
-    let mut cnt = 0usize;
-    if wrap.wrap_x() && w >= 4 {
-        for y in 0..h {
-            let border = (buf.get(0, y) - buf.get(w - 1, y)).abs();
-            let inner = 0.5
-                * ((buf.get(1, y) - buf.get(0, y)).abs()
-                    + (buf.get(w - 1, y) - buf.get(w - 2, y)).abs());
-            sum += (border - inner).max(0.0);
-            cnt += 1;
-        }
-    }
-    if wrap.wrap_y() && h >= 4 {
-        for x in 0..w {
-            let border = (buf.get(x, 0) - buf.get(x, h - 1)).abs();
-            let inner = 0.5
-                * ((buf.get(x, 1) - buf.get(x, 0)).abs()
-                    + (buf.get(x, h - 1) - buf.get(x, h - 2)).abs());
-            sum += (border - inner).max(0.0);
-            cnt += 1;
-        }
-    }
-    if cnt == 0 {
-        0.0
+fn axis_seam_ratio(edge_mean: f32, inner_mean: f32) -> f32 {
+    if edge_mean < 1e-6 && inner_mean < 1e-6 {
+        1.0
+    } else if inner_mean < 1e-6 {
+        (edge_mean / 1e-6).min(999.0)
     } else {
-        sum / cnt as f32
+        edge_mean / inner_mean
     }
 }
 
-pub fn measure_seam_vec3(buf: &[[f32; 3]], w: usize, h: usize, wrap: WrapMode) -> f32 {
-    let dist = |a: [f32; 3], b: [f32; 3]| {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-    };
-    let mut sum = 0.0f32;
-    let mut cnt = 0usize;
+/// Resolution- and roughness-independent edge-to-interior step ratio across wrapped seams.
+/// ~1.0 means border transitions match typical interior transitions; returns 0.0 for `wrap=none`.
+pub fn measure_seam_gray(buf: &GrayBuf, wrap: WrapMode) -> f32 {
+    let w = buf.w;
+    let h = buf.h;
+    let mut ratio: Option<f32> = None;
     if wrap.wrap_x() && w >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
         for y in 0..h {
             let row = y * w;
-            let border = dist(buf[row], buf[row + w - 1]);
-            let inner = 0.5
-                * (dist(buf[row + 1], buf[row])
-                    + dist(buf[row + w - 1], buf[row + w - 2]));
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += (buf.data[row] - buf.data[row + w - 1]).abs() as f64;
+            for x in 0..(w - 1) {
+                inner_sum += (buf.data[row + x + 1] - buf.data[row + x]).abs() as f64;
+            }
         }
+        let r = axis_seam_ratio(
+            (edge_sum / h as f64) as f32,
+            (inner_sum / (h * (w - 1)) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
     if wrap.wrap_y() && h >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
+        let last = (h - 1) * w;
         for x in 0..w {
-            let border = dist(buf[x], buf[(h - 1) * w + x]);
-            let inner = 0.5
-                * (dist(buf[w + x], buf[x])
-                    + dist(buf[(h - 1) * w + x], buf[(h - 2) * w + x]));
-            sum += (border - inner).max(0.0);
-            cnt += 1;
+            edge_sum += (buf.data[x] - buf.data[last + x]).abs() as f64;
         }
+        for y in 0..(h - 1) {
+            let r0 = y * w;
+            let r1 = (y + 1) * w;
+            for x in 0..w {
+                inner_sum += (buf.data[r1 + x] - buf.data[r0 + x]).abs() as f64;
+            }
+        }
+        let r = axis_seam_ratio(
+            (edge_sum / w as f64) as f32,
+            (inner_sum / ((h - 1) * w) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
-    if cnt == 0 {
-        0.0
-    } else {
-        sum / cnt as f32
+    ratio.unwrap_or(0.0)
+}
+
+/// Resolution- and roughness-independent edge-to-interior step ratio across wrapped seams.
+/// ~1.0 means border transitions match typical interior transitions; returns 0.0 for `wrap=none`.
+pub fn measure_seam_vec3(buf: &[[f32; 3]], w: usize, h: usize, wrap: WrapMode) -> f32 {
+    let dist = |a: [f32; 3], b: [f32; 3]| -> f64 {
+        let dx = (a[0] - b[0]) as f64;
+        let dy = (a[1] - b[1]) as f64;
+        let dz = (a[2] - b[2]) as f64;
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let mut ratio: Option<f32> = None;
+    if wrap.wrap_x() && w >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
+        for y in 0..h {
+            let row = y * w;
+            edge_sum += dist(buf[row], buf[row + w - 1]);
+            for x in 0..(w - 1) {
+                inner_sum += dist(buf[row + x + 1], buf[row + x]);
+            }
+        }
+        let r = axis_seam_ratio(
+            (edge_sum / h as f64) as f32,
+            (inner_sum / (h * (w - 1)) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
     }
+    if wrap.wrap_y() && h >= 4 {
+        let mut edge_sum = 0.0f64;
+        let mut inner_sum = 0.0f64;
+        let last = (h - 1) * w;
+        for x in 0..w {
+            edge_sum += dist(buf[x], buf[last + x]);
+        }
+        for y in 0..(h - 1) {
+            let r0 = y * w;
+            let r1 = (y + 1) * w;
+            for x in 0..w {
+                inner_sum += dist(buf[r1 + x], buf[r0 + x]);
+            }
+        }
+        let r = axis_seam_ratio(
+            (edge_sum / w as f64) as f32,
+            (inner_sum / ((h - 1) * w) as f64) as f32,
+        );
+        ratio = Some(ratio.map_or(r, |prev| prev.max(r)));
+    }
+    ratio.unwrap_or(0.0)
 }

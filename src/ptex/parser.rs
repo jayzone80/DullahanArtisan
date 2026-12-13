@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::common::expr::ExprEnv;
@@ -15,6 +16,7 @@ pub enum ValRef {
 
 #[derive(Debug, Clone)]
 pub enum Op {
+    Copy(String),
     ConstGray(f32),
     ConstColor([f32; 3]),
     Load {
@@ -41,6 +43,8 @@ pub enum Op {
         kind: ShapeKind,
         sx: f32,
         sy: f32,
+        cx: f32,
+        cy: f32,
         bevel: f32,
         rot_deg: f32,
         curve: f32,
@@ -125,6 +129,7 @@ pub enum Op {
         off_x: f32,
         off_y: f32,
         rot_deg: f32,
+        wrap_override: Option<WrapMode>,
     },
     Levels {
         src: String,
@@ -327,6 +332,7 @@ pub fn load_ptex_file(path: &Path) -> Result<PtexSpec, String> {
 
 pub fn parse_ptex(text: &str, default_name: &str) -> Result<PtexSpec, String> {
     let mut env = ExprEnv::new();
+    let mut defined_bufs: HashSet<String> = HashSet::new();
     let mut spec = PtexSpec {
         name: default_name.to_string(),
         base_dir: None,
@@ -448,7 +454,39 @@ pub fn parse_ptex(text: &str, default_name: &str) -> Result<PtexSpec, String> {
         }
         let op_name = rhs_tokens[0];
         let args = &rhs_tokens[1..];
-        let op = parse_op(op_name, args, &env, spec.seed, line_no)?;
+        let op = if args.is_empty() {
+            if op_name.starts_with('#') {
+                Op::ConstColor(parse_hex_linear(op_name).map_err(|e| format!("line {line_no}: {e}"))?)
+            } else if op_name.starts_with('$')
+                || op_name.starts_with('-')
+                || op_name.starts_with('.')
+                || op_name.as_bytes().first().map(|b| b.is_ascii_digit()).unwrap_or(false)
+            {
+                Op::ConstGray(env.eval_f32(op_name).map_err(|e| format!("line {line_no}: {e}"))?)
+            } else if defined_bufs.contains(op_name) {
+                Op::Copy(op_name.to_string())
+            } else {
+                parse_op(op_name, args, &env, spec.seed, line_no).map_err(|e| {
+                    if e.contains("unknown operator") {
+                        format!("line {line_no}: unknown operator or undefined buffer '{op_name}'")
+                    } else {
+                        e
+                    }
+                })?
+            }
+        } else {
+            parse_op(op_name, args, &env, spec.seed, line_no)?
+        };
+        defined_bufs.insert(dst.to_string());
+        match &op {
+            Op::TileGrid { out_id: Some(id), .. } | Op::Splatter { out_id: Some(id), .. } => {
+                defined_bufs.insert(id.clone());
+            }
+            Op::HeightBlend { out_mask: Some(m), .. } => {
+                defined_bufs.insert(m.clone());
+            }
+            _ => {}
+        }
         spec.stmts.push(Stmt {
             line: line_no,
             dst: dst.to_string(),
@@ -483,6 +521,14 @@ fn parse_op(
     let err = |msg: String| format!("line {line} ({op}): {msg}");
 
     match op {
+        "copy" => {
+            let src = pos
+                .first()
+                .copied()
+                .ok_or_else(|| err("missing source buffer".into()))?
+                .to_string();
+            Ok(Op::Copy(src))
+        }
         "const" | "fill" => {
             let tok = pos.first().copied().ok_or_else(|| err("missing value".into()))?;
             match parse_val_ref(tok, env).map_err(err)? {
@@ -586,6 +632,8 @@ fn parse_op(
             let mut kind = ShapeKind::Disc;
             let mut sx = 0.8f32;
             let mut sy = 0.8f32;
+            let mut cx = 0.5f32;
+            let mut cy = 0.5f32;
             let mut bevel = 0.15f32;
             let mut rot_deg = 0.0f32;
             let mut curve = 0.0f32;
@@ -605,6 +653,11 @@ fn parse_op(
                     }
                     "w" => sx = env.eval_f32(v).map_err(err)?,
                     "h" => sy = env.eval_f32(v).map_err(err)?,
+                    "pos" | "at" => {
+                        let (x, y) = parse_pair_f32(v, env).map_err(err)?;
+                        cx = x;
+                        cy = y;
+                    }
                     "bev" | "bevel" => bevel = env.eval_f32(v).map_err(err)?,
                     "rot" | "angle" => rot_deg = env.eval_f32(v).map_err(err)?,
                     "curve" | "bend" => curve = env.eval_f32(v).map_err(err)?,
@@ -615,6 +668,8 @@ fn parse_op(
                 kind,
                 sx,
                 sy,
+                cx,
+                cy,
                 bevel,
                 rot_deg,
                 curve,
@@ -890,6 +945,7 @@ fn parse_op(
             let mut off_x = 0.0f32;
             let mut off_y = 0.0f32;
             let mut rot_deg = 0.0f32;
+            let mut wrap_override = None;
             for (k, v) in kv {
                 match k {
                     "tile" | "scale" => {
@@ -903,6 +959,12 @@ fn parse_op(
                         off_y = y;
                     }
                     "rot" | "angle" => rot_deg = env.eval_f32(v).map_err(err)?,
+                    "wrap" => {
+                        wrap_override = Some(
+                            WrapMode::parse(v)
+                                .ok_or_else(|| err(format!("unknown wrap '{v}' (use xy|x|y|none)")))?,
+                        );
+                    }
                     _ => return Err(err(format!("unknown param '{k}'"))),
                 }
             }
@@ -913,6 +975,7 @@ fn parse_op(
                 off_x,
                 off_y,
                 rot_deg,
+                wrap_override,
             })
         }
         "levels" | "remap" => {

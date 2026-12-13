@@ -72,8 +72,7 @@ fn main() -> ExitCode {
         "tex" | "texture" | "bake" => cmd_tex(&args[1..]),
         "ptex" | "proc" => cmd_ptex(&args[1..]),
         "validate" | "val" => cmd_validate(&args[1..]),
-        "spec" => cmd_spec(&args[1..]),
-        other => Err(format!("unknown subcommand '{other}' (use: pal, mesh, sfx, svg, terrain, tex, ptex, validate, spec)")),
+        other => Err(format!("unknown subcommand '{other}' (use: pal, mesh, sfx, svg, terrain, tex, ptex, validate)")),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -1854,16 +1853,22 @@ fn cmd_tex(args: &[String]) -> Result<(), String> {
         std::fs::write(pp, png).map_err(|e| format!("write tex preview: {e}"))?;
     }
 
+    let seam_str = if baked.wrap == dullahan_artisan::tex::parser::WrapMode::None {
+        "seam=n/a".to_string()
+    } else {
+        format!(
+            "seam_a={:.2}x seam_n={:.2}x seam_h={:.2}x",
+            baked.seam_albedo, baked.seam_normal, baked.seam_height
+        )
+    };
     println!(
-        "OK tex {} {}x{} wrap={} tris={} seam_a={:.4} seam_n={:.4} seam_h={:.4} ao=[{:.2}..{:.2}]{} valid=PASS",
+        "OK tex {} {}x{} wrap={} tris={} {} ao=[{:.2}..{:.2}]{} valid=PASS",
         baked.name,
         baked.width,
         baked.height,
         baked.wrap.label(),
         baked.tri_count,
-        baked.seam_albedo,
-        baked.seam_normal,
-        baked.seam_height,
+        seam_str,
         baked.ao_min,
         baked.ao_max,
         maps_info
@@ -2057,16 +2062,22 @@ fn cmd_ptex(args: &[String]) -> Result<(), String> {
         std::fs::write(pp, png).map_err(|e| format!("write ptex preview: {e}"))?;
     }
 
+    let seam_str = if out.wrap == dullahan_artisan::ptex::WrapMode::None {
+        "seam=n/a".to_string()
+    } else {
+        format!(
+            "seam_a={:.2}x seam_n={:.2}x seam_h={:.2}x",
+            out.seam_albedo, out.seam_normal, out.seam_height
+        )
+    };
     println!(
-        "OK ptex {} {}x{} wrap={} ops={} seam_a={:.4} seam_n={:.4} seam_h={:.4} ao=[{:.2}..{:.2}]{} valid=PASS",
+        "OK ptex {} {}x{} wrap={} ops={} {} ao=[{:.2}..{:.2}]{} valid=PASS",
         out.name,
         out.width,
         out.height,
         out.wrap.label(),
         out.op_count,
-        out.seam_albedo,
-        out.seam_normal,
-        out.seam_height,
+        seam_str,
         out.ao_min,
         out.ao_max,
         maps_info
@@ -2371,7 +2382,7 @@ fn save_camera_preset(path: &Path, name: &str, cam: &SavedCamera) -> Result<(), 
 
 fn print_usage() {
     println!(
-        r#"Dullahan Artisan (`artisan`) — headless LLM-native 3D PBR & procedural audio compiler
+        r##"Dullahan Artisan (`artisan`) — headless 3D PBR, texture, terrain, audio & SVG compiler
 
 USAGE:
   artisan pal [<file.pal>] [-o <prefix>] [--sheet <png>]
@@ -2384,11 +2395,11 @@ USAGE:
                [--camera <name>] [--save-camera <name>] [--target x,y,z] [--distance M] [--offset dx,dy]
                [--anim <name>] [--paths <png>] [--track n1,n2] [--anim-sheet <png>] [--frames N]
                [--size WxH] [--yaw D] [--pitch D] [--roll D] [--fov D] [--fill F]
-               [--bg #hex] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
+               [--bg "#hex"] [--ortho] [--wire] [--colliders] [--bones] [--sockets] [--lattice] [--hud 0|1]
   artisan sfx <file.sfx> [-k <kit>] [-o <out.wav>] [--var N]
               [--plot <png>] [--size WxH] [--seed S]
   artisan svg <file.svg> [-o <out.png>] [--preview <qa.png>]
-              [--size WxH] [--scale S] [--bg #hex|checker]
+              [--size WxH] [--scale S] [--bg "#hex"|checker]
               [--9slice T,R,B,L] [--grid] [--hud 0|1] [--bleed 0|1]
   artisan terrain <file.ter> [-p <pal>] [-o <prefix>] [--preview <diag.png>]
                   [--mesh <out.glb|.gltf>] [--render <3d.png>] [--turn <turn.png>]
@@ -2401,223 +2412,9 @@ USAGE:
                [--gl|--dx] [--grid] [--seed S] [--dump b1,b2] [--dump-dir <dir>]
   artisan ptex --pick-grad <img.png> [u0,v0..u1,v1] [--stops 8] [--rad 2] [--sort lum|none]
   artisan validate <file.glb|.gltf|.wav|.svg> [--loop]
-  artisan spec [pal|mesh|sfx|svg|terrain|tex|ptex]"#
-    );
-}
 
-fn cmd_spec(args: &[String]) -> Result<(), String> {
-    let topic = args.first().map(|s| s.as_str()).unwrap_or("all");
-    if matches!(topic, "-h" | "--help") {
-        print_usage();
-        return Ok(());
-    }
-    if topic == "all" || topic == "pal" {
-        println!(
-            r#"=== PAL (.pal) ===
-Header: grid <C>x<R>@<tilePx> [bg=#RRGGBB] [emit_strength=1]   (or shorthand: grid 8@16 / 8x16)
-Swatch: <name> <#hex[>#hex...]> [rough=.88] [metal=0] [emissive=-|#hex|1[*strength]] [ao=1] [es=1] [span=N|WxH] [dir=h|v] [at=c,r]
-Output: <prefix>_basecolor.png (RGBA sRGB), <prefix>_orm.png (R=AO G=Rough B=Metal), <prefix>_emissive.png (RGB)
-Note:   #RRGGBBAA with alpha<FF auto-routes triangles into an optional 2nd BLEND draw call.
-        Multi-stop gradients (#c0>#c1[>#c2...], plus optional '>' ramps on rough/metal/emissive/ao) span 1+ cells
-        (span=2|3 or span=WxH, dir=h|v) and auto-enable smooth LINEAR glTF sampling (+0.5px inset, zero tile bleed).
-        HDR emissive multipliers (#hex*4.5 or es=4.5 / emit_strength=4.5) emit glTF KHR_materials_emissive_strength
-        with the palette max strength and linear-scale _emissive.png texels to preserve 1 draw call.
-"#
-        );
-    }
-    if topic == "all" || topic == "mesh" {
-        println!(
-            r#"=== MESH (.mdl) — Right-handed Y-up (+X right, +Y up, +Z front, Y=0 ground), CCW outward ===
-Directives: pal <rel.pal> | inc <rel.mdl> (or use <rel.mdl>) | ao [strength=.68] [radius=0] [samples=24] | $var = <expr>
-Textures:   tex <name> <path.tex|path.svg|png_prefix> [tile=2,2] [res=512] [emit=0] [alpha=opaque|blend|mask] [rough=.85] [ds=0|1]
-            band <name> <tex_name> <v0..v1|u0,v0,u1,v1>             (named trim-sheet band; use directly as <mat> or uv=<band>!)
-Blocks:     def <name> [p1=def1 p2 ...] ... end | grp [@id] [mat] [x,y,z] [flags...] ... end
-ChildNodes: node <name> [x,y,z] [r=rx,ry,rz] [s=sx,sy,sz] [m=...] ... end  (nestable glTF child mesh w/ local pivot!)
-Sockets:    socket <name> [x,y,z] [r=rx,ry,rz] [bone=<name>] [m=x|y|z|xz]  (empty transform child node; valid at root, inside grp/use, inside node, or inside skel; inherits enclosing grp transforms & auto-mirrors _L<->_R)
-Skeleton:   skel ... end  (alias: rig; exports glTF 2.0 `skins` w/ auto smooth skinning + optional rigid `bone=<name>`)
-            bone <name> <parent|-> <head_x,y,z> <tail_x,y,z> [r=rad] [falloff=3] [m=x]
-            socket <name> <parent_bone|-> <x,y,z> [r=rx,ry,rz] [m=x|y|z|xz]
-Morphs:     morph <name> [w=0] ... end  (alias: shape; glTF 2.0 morph targets + mesh.extras.targetNames)
-            scale   [@tag] <sx,sy,sz> [at=x,y,z] [r=rad] [m=x]
-            move    [@tag] <dx,dy,dz> [at=x,y,z] [r=rad] [m=x]  (alias: shift)
-            pull    [@tag] <x,y,z> r=<rad> d=<dx,dy,dz> [m=x]   (soft spherical pull)
-            rot     [@tag] <rx,ry,rz> [at=x,y,z] [r=rad] [m=x]
-            inflate [@tag] [x,y,z] [r=rad] amt=<dist> [m=x]     (alias: push, bulge)
-Actions:    anim <name> [dur=1] [fps=24] [loop=0|1] ... end   (alias: action; glTF 2.0 animations + extras.events)
-            key <sec|Nf> <node|bone> [p=x,y,z] [dp=dx,dy,dz] [r=rx,ry,rz] [s=u|sx,sy,sz] [i=step|lin|ease|easein|easeout|cubic]
-            ik  <sec|Nf> <effector_bone> p=x,y,z [pole=px,py,pz] [chain=2] [tip=0|1] [i=...]  (2-bone analytical & FABRIK IK!)
-            mw  <sec|Nf> <morph_name> <weight> [i=step|lin|ease|easein|easeout|cubic]         (animates glTF morph weights!)
-            ev  <sec|Nf> <event_name> [data...]               (e.g. ev 0.00 sfx:footstep_l)
-Colliders:  col <node_name> [x,y,z] [flags...] ... end   (exports separate child glTF node; mat optional inside)
-ConvexHull: hull [@id] [mat] [x,y,z] [bev=b] [flags...] ... end  (3D convex hull wrapping child prims and/or `pt x,y,z` / `pts ...`; works inside `col`)
-LatticeFFD: lattice [@id] [x,y,z] [res=3,3,3] [interp=bspline|linear] [pad=0] [divs=nx,ny,nz] [target=@tag|all] ... end  (alias: ffd)
-            Edits: move <[u,v,w]> <dx,dy,dz> | scale <[u,v,w]> <s|sx,sy,sz> [pivot=center|origin|x,y,z] | rot <[u,v,w]> <rx,ry,rz> | align <[u,v,w]> <x|y|z=V>
-                   (each selector component in [u,v,w] accepts *, single index i, or range a..b; wraps child prims OR deforms target=@tag|all)
-SkinLoft:   skin [@id] <mat> [x,y,z] [cap=1] [closed=0|1] [curve=catmull|chaikin|bezier] [sub=4] [flags...] ... end
-            ring [z=<v>|y=<v>|x=<v>] <[!]u0:v0,...> [curve=...] [sub=4]  |  band [s=r0..r1] <i0..i1> <mat>  (! pins sharp corners in curve/subdiv)
-Booleans:   csg [@id] [mat] [x,y,z] [simplify=1] [weld=1e-4] [flags...] ... end   (exact BSP mesh ops: add/sub/int <prim|use|grp>; auto coplanar face merge)
-Metaballs:  sdf [@id] [mat] [x,y,z] [res=28] [sm=1] ... end   (Surface-Nets organic sculpting)
-            SDF prims: sph <x,y,z> <r> | ell <x,y,z> <rx,ry,rz> | cap <x0,y0,z0> <x1,y1,z1> <r0[,r1]>
-                       box <x,y,z> <sx,sy,sz> [rnd=r] | cyl <x,y,z> <r,h> [rnd=r] | tor <x,y,z> <R,r>
-            SDF ops:   [add|sub|int|paint] <prim> ... [k=0] [r=rx,ry,rz] [m=x|y|z|xz]
-Instance:   use [@id] <name> [x,y,z] [param=val ...] [flags...] [ov=old:new,...]
-Decals:     decal [@id] <path.svg> <x,y,z> <w,h> [res=256] [emit=0] [alpha=blend|mask|opaque] [rough=.45] [ds=0|1] [flags...]  (alias: svg)
-Materials:  <swatch_name> | <tex_name> | <band_name> | cell:c,r | uv:u,v
-Primitives (1 line each; prefix `!` on any curve vertex to pin a sharp corner):
-  box [@id] <mat> <x,y,z> <sx,sy,sz>          [t=tx,tz] [o=ox,oz] [bev=b] [fc=...]
-  cyl [@id] <mat> <x,y,z> <r,h|rb,rt,h>       [seg=12] [cap=1] [bev=b] [fc=...]   (rt=0 -> cone)
-  cap [@id] <mat> <x,y,z> <r,h|rb,rt,h>       [seg=10] [rings=4]
-  wdg [@id] <mat> <x,y,z> <sx,sy,sz>          [fc=...]   (vertical back -Z, slope toward +Z)
-  pyr [@id] <mat> <x,y,z> <sx,sy,sz>          [sides=4] [o=ox,oz] [fc=...]
-  ico [@id] <mat> <x,y,z> <r>                 [sub=1] [jit=0] [seed=1] [mats=m1,m2,...]
-  tor [@id] <mat> <x,y,z> <R,r>               [seg=16] [tseg=8]
-  pri [@id] <mat> <x,y,z> <depth> <x:y,...>   [bev=b] [bseg=1..4] [curve=catmull|chaikin|bezier] [sub=4] [hole=...] [fc=...]
-      (extrudes 2D XY polygon symmetrically over z=[-depth/2..+depth/2]; a=o keeps exact X,Y; a=b grounds min-Y to 0;
-       optional block form `pri ... \n hole [mat] <x:y,...> [curve=...] [sub=4] \n end` for interior or open-edge cutouts)
-  lat [@id] <mat> <x,y,z> <r:y,...>           [seg=12] [cap=1] [curve=...] [sub=4] [fc=...]
-  tub [@id] <mat> <x,y,z> <r|r0,r1> <x:y:z,.> [seg=8] [cap=1] [curve=...] [sub=4]
-  lof [@id] <mat> <x,y,z> <x:y:z/rx:ry[/tw][/mat],...> [seg=10] [ph=0] [cap=1] [curve=...] [sub=4]
-  sweep [@id] <mat> <x,y,z> prof=<x:y,...> path=<x:y:z[/sx[:sy]][/tw],...> [curve=...] [sub=4] [closed=1|0] [cap=1] [fc=...]
-  ter [@id] <mat> <x,y,z> <sx,sz>             [sub=8,8] [jit=.08] [mnd=0] [pin=1] [thk=0] [seed=1] [mats=...] [fc=...]
-  tri [@id] <mat> <x0:y0:z0> <x1:y1:z1> <x2:y2:z2> [ds=0|1] [off=.001] [fc=...]
-  quad [@id] <mat> <p0> <p1> <p2> <p3>        [uv=u0,v0,u1,v1|band] [uvs=] [uvo=] [uvr=] [ds=0|1]
-  rib [@id] <mat> <x,y,z> <w0,w1,h[,curve]>   [seg=4] [ds=1] [off=.001] [fc=...]   (curved tapered blade/ribbon)
-Universal flags:
-  r=rx,ry,rz  s=u|sx,sy,sz  a=c|b|t|o (default c for centered, b for rib, o for pri/lat/tub/lof/sweep/skin/hull/ter)
-      (TRS order: T(pos)*Rz*Ry*Rx*S — r= rotates local geometry around its origin before translating by pos; a=o prisms rotate around 2D (0,0))
-  m=x|y|z|xz  sm=0|1|w (crease-aware smooth)  wn=1|2..12 (face-weighted normals for crisp 1-seg bevels!)
-  subdiv=1..3  crease=mat|<deg>|mat,<deg>     (Catmull-Clark subdivision preserving sharp material/angle creases & <=120 deg patch corners)
-  grad=[-]x|y|z|r[:t0..t1]|none               (projects gradient swatches; auto +Y on prims, shared bbox on grp/use)
-  uv=<box[:scale]|world[:scale]|local[:scale]|band|v0..v1|u0,v0,u1,v1>  boxuv=<scale>  uvs=su[,sv]  uvo=ou,ov  uvr=deg
-      (Blender-style 6-axis box UV unwrap on prims, grp, csg, hull, skin; world mode aligns bricks/stones seamlessly!)
-  shear=amt:along:toward  taper=s|s0,s1:along  bend=deg:along[:toward]  twist=deg:axis
-  rep=N:dx,dy,dz[:rx,ry,rz]  rad=N:R[:axis][:startDeg]  crep=N:x0:y0:z0,x1:y1:z1,...[:align=0|1]
-  fc=t:m,b:m,s:m,f:m,k:m,l:m,r:m,sl:m
-CLI flags:  --ov old:new[,old2:new2]  --ext-pal <prefix>  --sockets  --lattice  --bake-ao [--ao-samples N --ao-radius R --ao-strength S]  --tris N  --lod 0.5,0.25
-            --mode shaded|matcap|orientation|normals|silhouette  --only @a,@b  --hide @a  --ref ref.png --compare side-by-side|overlay|silhouette|contour|wire|grid --crop u0,v0,u1,v1
-            --fit-pts "[label[!]:]x,y,z=u,v; ..."  --probe-pts "[label:]x,y,z; ..."  --pick "[label:]u,v[>u2,v2]; ..." [--pick-size 5]
-            --camera <name>  --save-camera <name>  --target x,y,z  --distance M  --offset dx,dy
-"#
-        );
-    }
-    if topic == "all" || topic == "sfx" {
-        println!(
-            r#"=== SFX (.sfx / .kit) — Left-to-right pipe DSP & sequencer ===
-Header: sfx <name> [dur=1 | bpm=120 bars=2 bpb=4] [sr=44100] [ch=2] [loop=0|1] [xfade=.02] [curve=lin|eqp] [norm=-1] [seed=1]
-Kit/Vars: use <rel.kit> | $var = <expr> | def <voice> ... end | grp [flags] [| fx...] ... end | bus | <fx...>
-Generators (+ common flags: g= pan= t= tb= dur= env=a,d,s,r|t:v,... penv=v0>v1:dt[:exp|lin|log|sm]|t0:v0,t1:v1,... cenv=... lfo=tgt:hz:dep[:wav][:ph] cl=0|1 flt=m:fc:q):
-  osc <sin|tri|saw|sqr|pls> <hz|note> [pwm=.5] [ph=0..1]
-  ssaw <hz|note> [w=saw] [v=5] [det=12] [spr=.8]
-  fm <hz|note> [mr=2] [mi=2.5] [md=sec] [ph=0..1]
-  mod <hz|note> p=<r:amp[:dec],...> [abs=0|1]
-  plk <hz|note> [damp=.992] [br=.65]
-  noi <white|pink|brown|crackle> [dens=40] [st=1]
-Composition:
-  ref <voice> [note=C4|freq=440|semi=0] [t=|tb=] [dur=] [g=] [pan=] [| fx...]
-  pat <voice> "<X.x.o.g.>" [step=.25] [swing=0] [rep=1] [tb=0] [g=] [pan=] [| fx...]
-  seq <voice> "<C3:1 [E3,G3]:1 -:0.5 D3:.5@.7>" [gate=.9] [rep=1] [tr=0] [tb=0] [g=] [pan=] [| fx...]
-  sct <voice> n=12 [win=0..1] [gap=.01] [pr=-3..3] [gr=.5..1] [pan=-.5..0.5] [seed=1] [| fx...]
-Pipe FX (| ...):
-  flt <lp|hp|bp|notch|bell> <fc> [q=.707] [db=0] [mix=1]
-  drv <amt> [asym=0] [mix=1] | crush <bits> [rate=11025] [mix=1]
-  cho [rate=.5] [depthMs=3] [mix=.4] [dly=12] | dly <sec|b=beats> [mix=.3] [fb=.35] [damp=4000] [pp=0|1]
-  rev [room=.75] [mix=.3] [damp=.4] [pre=0] | cmp [thr=-12] [rat=3] [atk=.01] [rel=.12] [mk=0] | wid <0..2>"#
-        );
-    }
-    if topic == "all" || topic == "svg" {
-        println!(
-            r##"=== SVG (.svg) — Zero-dependency Game-UI SVG validator & PNG rasterizer ===
-Root:      <svg viewBox="x y w h" [width="w"] [height="h"]>
-Shapes:    <rect rx ry> <circle> <ellipse> <line> <polyline> <polygon> <path d="M L H V C S Q T A Z">
-Structure: <g> <defs> <use href="#id" x y> <clipPath id>
-Paint:     fill, stroke, fill-opacity, stroke-opacity, opacity, fill-rule (nonzero|evenodd), style="..."
-           #RGB/#RGBA/#RRGGBB/#RRGGBBAA, rgb(), rgba(), named colors, currentColor, url(#grad)
-Stroke:    stroke-width, stroke-linecap (butt|round|square), stroke-linejoin (miter|round|bevel),
-           stroke-miterlimit, stroke-dasharray, stroke-dashoffset
-Gradients: <linearGradient x1 y1 x2 y2> <radialGradient cx cy r fx fy>
-           gradientUnits (objectBoundingBox|userSpaceOnUse), gradientTransform, spreadMethod, href, <stop>
-Filters:   <filter id> with <feGaussianBlur stdDeviation> (+ <feMerge> SourceGraphic) or <feDropShadow>
-Transform: translate, scale, rotate(deg [cx cy]), skewX, skewY, matrix
-Notes:     Render fonts/text in-engine for localization (<text> emits a warning and is skipped).
-           -o emits transparent RGBA PNG with GPU alpha-bleed (--bleed 1); --preview adds checkerboard,
-           viewBox frame, HUD telemetry, optional --grid and --9slice T,R,B,L guides."##
-        );
-    }
-    if topic == "all" || topic == "terrain" {
-        println!(
-            r#"=== TERRAIN (.ter) — Eroded 16-bit heightmaps, biome weightmaps & low-poly decimated GLB ===
-Header:    terrain <name> [size=256] [world=100,24,100] [seed=42] [sea=0]  |  pal <rel.pal>  |  $var = expr
-Stamps:    (normalized u,v in [-0.5..0.5], 0,0 = center)
-  base <sketch.png> [scale=1] [bias=0] [blur=0]
-  island [r=.44] [falloff=2] [h=.28]
-  peak <u,v> <r> <h> [sharp=1.4] [op=add|max|set]
-  ridge <u0,v0> <u1,v1> <w> <h> [sharp=1.35] [op=max|add]  (or polyline u0:v0,u1:v1,...)
-  plateau <u,v> <r> <h> [flat=.72] [blend=.95]   (buildable flat pad / mesa)
-  valley <u0,v0> <u1,v1> <w> <depth> [flat=.28]  (carves river / pass / road)
-  crater <u,v> <r> <depth> [rim=.18]  |  slope <dir_deg> <lo> <hi>  |  smooth [iters=2]  |  norm
-Noise:     noise <fbm|ridge|billow|warp> [oct=5] [freq=3] [amp=.18] [lac=2.05] [gain=.5] [mask=all|high|low|slope]
-Erosion:   erode [drops=45000] [inertia=.12] [cap=4] [dep=.25] [ero=.3] [evap=.02] [rad=2] [steps=48] [thermal=8] [talus=.012]
-Splats:    splat <r|g|b|a> <mat_name> [h=0..1] [slope=0..90] [flow=0..1] [w=1] [sharp=10]
-Outputs:   -o <prefix> -> _height16.png (16-bit lossless), _splat.png (RGBA), _normal.png (RGB)
-           --preview -> 2x2 QA sheet (hillshade, elevation heatmap, flow/erosion, biome splatmap)
-           --mesh out.glb [--grid 64] [--tris 2500] [--skirt 1] [--col terrain-colonly]"#
-        );
-    }
-    if topic == "all" || topic == "tex" {
-        println!(
-            r#"=== TEX (.tex) — Seamless 3D-to-2D PBR texture & trim-sheet baker + SVG detail layering ===
-Header:    tex <name> [size=1024] [tile=2,2] [depth=.2] [wrap=xy|x|y|none] [normal=gl|dx] [ao_rad=.14] [ao_str=1] [vary=.05] [seed=42]
-           pal <rel.pal>  |  $var = expr
-3D Relief: mesh <rel.mdl>   OR   mesh ... end  (full .mdl relief; X in [-tile_w/2..+tile_w/2], Y in [-tile_h/2..+tile_h/2], +Z toward camera; auto-wrapped!)
-           stones [rows=6] [cols=4] mats=m1,m2,... [mortar=m] [gap=.03] [bev=.022] [h=.08..0.14] [tilt=3] [stagger=.5] [jx=.14] [jy=.08] [y=y0..y1] [vary=.06]
-Details:   (100% tile-wrapped & geometry-aware via baked height, HBAO, curvature & normals!)
-           grain  [scale=16] [amp=.06] [rough=.08] [bump=.004] [mask=all|cavity|edge|up|high|low] [seed=11]
-           edge   [#hex] [str=.45] [thresh=.14] [chip=.35] [rough=.88] [bump=-.004] [scale=14] [seed=22]
-           cavity [#hex] [str=.55] [depth=.45] [rough=.96]
-           moss   [#hex] [alt=#hex] [str=.85] [cov=.48] [up=.65] [cav=.78] [y=y0..y1] [rough=.94] [bump=.006] [scale=6] [seed=33]
-           svg    <rel.svg> [blend=over|mul|add|screen|height] [opacity=1] [mask=all|cavity|edge|up|high|low] [rough=] [metal=] [height=0] [blur=1.2] [ao=.55]
-Outputs:   -o <prefix> -> _basecolor.png, _normal.png (GL +Y or DX -Y), _height.png (16-bit), _orm.png (R=HBAO, G=Rough, B=Metal)
-           --preview -> 2x2 QA sheet (tiled PBR w/ optional --grid seams, 3D PBR sphere/pillar, normal map, height|AO split)"#
-        );
-    }
-    if topic == "all" || topic == "ptex" {
-        println!(
-            r#"=== PTEX (.ptex) — Standalone periodic procedural PBR texture graph (Substance-style buffer DAG) ===
-Header:    ptex <name> [size=512] [tile=2,2] [depth=.14] [wrap=xy|x|y|none] [normal=gl|dx] [seed=42]  |  $var = expr
-Syntax:    <dst> = <op> [args...] [key=val ...]   (rebinding allowed; literals 0.5 / #RRGGBB accepted in blend/mix/out)
-Generators:
-  const <val|#hex>
-  load      <rel.png> [mode=gray|color|r|g|b|a]   (imports 8/16-bit heightmaps, .tex bakes, or masks!)
-  fbm       [scale=4[,4]] [oct=4] [lac=2] [gain=.5] [ridge=0|1] [seed=]
-  voronoi   [scale=6[,6]] [jitter=.9] [mode=f1|f2|f2_minus_f1|edge|id] [seed=]
-  shape     <disc|box|paraboloid|cone|pyramid|blade> [w=.8] [h=.8] [bev=.15] [rot=0] [curve=0]
-  gradient  [dir=x|y|radial|deg] [freq=1] [wave=0|1]
-  tile_grid [rows=6] [cols=4] [stagger=.5] [gap=.015] [bev=.025] [rand_h=.15] [tilt=.06] [out_id=<buf>] [seed=]
-  splatter  <stamp> [mask=<buf>] [count=120] [scale=.08..0.16] [aspect=1] [rot=0..360] [h=.5..1] [mode=max|add|over] [out_id=<buf>] [seed=]
-Filters & Warps (all 100% periodic seamless):
-  blur       <src> [rad=2] [aniso=0|1] [angle=0]
-  warp       <src> by=<gray> [str=.05]
-  dir_warp   <src> by=<gray> [str=.08] [angle=0]
-  slope_blur <src> by=<gray> [str=.02] [samples=8] [mode=min|max|avg]
-  flood_fill <mask> [thresh=.5] [mode=id|grad_x|grad_y|rand_grad|size] [seed=]
-  distance   <mask> [thresh=.5] [max=.15] [inside=0|1]
-  quantize   <src> [steps=6] [smooth=.15]
-  transform  <src> [tile=1,1] [off=0,0] [rot=0]
-Tone, Blends & Color:
-  levels <src> [in=0..1] [out=0..1] [gamma=1] | auto_levels <src> | hist_scan <src> [pos=.5] [contrast=.5]
-  invert <src> | pow <src> <exp> | clamp <src> [range=0..1]
-  blend  <a> <b> [mode=copy|add|sub|mul|screen|max|min|overlay|soft_light] [str=1] [mask=<gray>]
-  height_blend <bot> <top> [offset=0] [contrast=.65] [out_mask=<buf>]
-  mix    <a> <b> by=<gray>
-  grad_map <gray> #c0[@p0] #c1[@p1] ... [pos=p0,p1,...]  |  hsl <col> [h=0] [s=1] [l=1]
-  grad_map <gray> from=<rel.png> [line=u0,v0..u1,v1] [stops=8] [rad=2] [sort=lum|none]  (extracts photo gradient!)
-PBR & Output:
-  curvature <h> [rad=2.5] [str=1]  |  hbao <h> [rad=.08] [str=1.2] [dirs=8]
-  out albedo=<buf|#hex> [height=<buf>] [rough=<buf|val>] [metal=<buf|val>] [ao=<buf|val>]
-CLI:       -o <prefix> -> _basecolor.png, _normal.png, _height.png, _orm.png | --preview <qa.png> [--grid] | --dump b1,b2 [--dump-dir dir]"#
-        );
-    }
-    Ok(())
+For DSL syntax and operator references, use the `dullahan-artisan` skill (skill/dullahan-artisan/SKILL.md)."##
+    );
 }
 
 #[cfg(test)]
